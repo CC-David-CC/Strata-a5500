@@ -1033,7 +1033,7 @@ return {summary:result.summary??(customRow?'Removed from Strata. Your model file
    let paused=false;
    const pauseAgentsOnce=async()=>{
     if(paused)return;
-    await beforeUpdate();
+    try{await beforeUpdate();}catch(error){paused=true;throw error;}   /* a pause that failed half way is still undone in the finally below, or the agent would stay paused with the update gone */
     paused=true;
     if(closing||job.state!=='running')throw new Error('The Strata update was cancelled.');
    };
