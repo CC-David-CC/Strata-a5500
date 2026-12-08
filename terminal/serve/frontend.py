@@ -790,6 +790,10 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
             kwargs.update(effort_kwargs(v))
     if (req.get("chat_template_kwargs") or {}).get("enable_thinking") is False:
         kwargs = dict(_OFF_KWARGS)
+    if _FAMILY == "qwen4" and "preserve_thinking" in ctk:
+        if type(ctk["preserve_thinking"]) is not bool:
+            raise ValueError("preserve_thinking must be a boolean")
+        kwargs["preserve_thinking"] = ctk["preserve_thinking"]
     return _env_to_user(_late_system_to_user(messages)), tools, kwargs
 
 
