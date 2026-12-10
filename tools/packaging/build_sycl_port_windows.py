@@ -11,7 +11,8 @@ with its own engine-component.json (id strata-q4-lite, shape q4_lite, variant po
   strata-q4-lite.exe   the standalone host of the owner's .strata tiers: the Intel Arc port, engine/src/q4lite/sycl/port (Compact / Balanced / Ultra)
 so installing it never takes the UD builds away (it is a superset of the package build_sycl_windows.py makes with SHAPE=q4_lite).
 
-features: the manifest gets `"features": ["strata_tiers"]` ONLY when --serves is given, and --serves is only accepted when `strata-q4-lite.exe --features` really names
+features: package_engine.py writes `strata_on_main` into every q4_lite package of cuda / hip / sycl (this one too: its `strata.exe` is the q4_lite engine with the Q4S route compiled in,
+and the Control's default main route on Intel needs the word).  The manifest gets `"features": ["strata_on_main", "strata_tiers"]` (strata_tiers ONLY when --serves is given), and --serves is only accepted when `strata-q4-lite.exe --features` really names
 strata_tiers (the port that serves prints it).  Without --serves no "features" key is written, and a port that already names strata_tiers is refused (a build that serves must be
 packaged as serving).  The Control reads that word from the manifest (terminal/strata_control/qwen4_family.engine_declares), never by starting the engine.  Today's port has
 no --features (no --serve either), so the package it makes carries no features and the Control offers no Intel .strata tier.
@@ -234,9 +235,9 @@ def main(argv=None) -> int:
     manifest = folder / "engine-component.json"
     data = json.loads(manifest.read_text(encoding="utf-8"))
     if a.serves:
-        data["features"] = [FEATURE]
+        data["features"] = sorted(set(data.get("features") or []) | {FEATURE})       # package_engine.py already wrote strata_on_main (the q4_lite `strata` runs the .strata tiers on the main route): keep it
         manifest.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")      # same writing as package_engine.py; the files list is untouched
-    elif "features" in data:
+    elif set(data.get("features") or []) - {"strata_on_main"}:
         print("build_sycl_port_windows.py: the manifest has a features key without --serves", file=sys.stderr)
         return 1
     for tool in ("package_engine.py --verify", "binary_deps.py"):
