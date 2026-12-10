@@ -392,6 +392,13 @@ void arena() {
     ok = load(d2.path / "pack", 1, 512, err) && !strata::core::check_experts_gguf(C.string(),
                                                                                   strata::kernels::cpu::expert_layout(), err);
     check(ok && err.find("is not [640, 2560, 2]") != std::string::npos, "a down tensor of another shape is refused");
+    // a GGUF that names its .strata (qwen4exp.strata_experts: the Qwen4 .strata route) with a pack that is not a v6 Q4S layout - the pack the Mac route builds, made without
+    // --q4s - is accepted in every build, the Qwen4 q4_lite one included, as the engine did before the Q4S route: the routed experts are in the .strata, so no span of this
+    // GGUF is checked (the tensors above are wrong on purpose)
+    fixture::write(C, {fixture::str("qwen4exp.strata_experts", (d2.path / "Compact.strata").string())},
+                   {{"blk.0.ffn_gate_exps.weight", {H, FF, NE}, IQ3_S, 31}, {"blk.0.ffn_up_exps.weight", {H, FF, NE}, Q3_K, 32}, {"blk.0.ffn_down_exps.weight", {FF, H, NE + 1}, Q5_1, 33}});
+    ok = load(d2.path / "pack", 1, 512, err) && strata::core::check_experts_gguf(C.string(), strata::kernels::cpu::expert_layout(), err);
+    check(ok, "a Mac-format pack (v3, not a Q4S layout) with a GGUF that names its .strata is accepted" + (ok ? "" : ": " + err));
 }
 }  // namespace
 

@@ -6435,11 +6435,11 @@ bool check_experts_gguf(const std::string& gguf, const strata::kernels::cpu::Exp
         std::string strata_path;
         if (!read_q4s_strata_path(gguf, strata_path, err)) return false;
         if (!strata_path.empty()) {
-            if (!lay.sk) {
-                err = "the GGUF declares qwen4exp.strata_experts (" + strata_path +
-                      "), but the pack's native_experts.txt is not a v6 Q4S layout (repack with qwen4_strata_pack_fix.py --q4s)";
-                return false;
-            }
+            // A pack that is not a v6 Q4S layout (native_experts.txt v3-v5, made without --q4s: the pack the Mac Qwen4 route builds) whose GGUF names its .strata with
+            // qwen4exp.strata_experts: the same answer the engine gave before the Q4S route existed (0.2.29's `strata`): the key's presence passes and the pre-Q4S path
+            // reads the pack as it is.  A v6 Q4S pack (lay.sk, `--q4s`) is checked against its .strata below, as before.
+            // (Owner, 2026-12-10: accept the Mac-format packs on the Qwen4 `strata`.)
+            if (!lay.sk) return true;
             strata::artifact::StrataFileReader rd;
             return verify_q4s_strata_against_layout(strata_path, lay, rd, err);
         }
