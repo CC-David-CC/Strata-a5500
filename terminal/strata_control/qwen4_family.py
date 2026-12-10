@@ -62,6 +62,10 @@ PROGRAM_BY_SOURCE_BACKEND = {("strata", "cuda"): STRATA_PROGRAM, ("strata", "hip
 QWEN4_ON_MAIN_ENV = "STRATA_QWEN4_ON_MAIN"
 MAIN_BACKENDS = ("cuda", "hip", "sycl")
 MAIN_DEFAULT_BACKENDS = ("cuda", "sycl")
+#: An installed .strata v2 Compact or Balanced keeps its route (strata-q4-lite) by default: what a v2 install ran on before is what it runs on, until the person updates it to v3 (the update then judges the v3 file: it spills a 12 GB card, so it
+#: goes to the main route).  Measured 2026-12-10 on the owner PC (RTX 5070 12 GB, Windows, the app's own 9.8K-token prompt, one run each): v2 Compact answers at 77.3 and 74.3 tok/s on strata-q4-lite and at 45.8 and 27.7 tok/s on the main route,
+#: because q4-lite streams the 15 % of v2 that does not fit well, while the Control's fit numbers call v2 Compact "not fitting" on every card under 16 GB.  True = judge a v2 file like any other (the rule of the brief, literally).
+MAIN_ROUTE_FOR_LEGACY = False
 
 
 def qwen4_on_main_forced(env: dict | None = None) -> bool | None:
@@ -99,6 +103,8 @@ def main_route_default(build=None, backend=None, *, vram_gib=None, ctx=None, mod
     be = str(backend or "cuda").strip().lower()
     if be not in MAIN_DEFAULT_BACKENDS or not engine_declares(ENGINE_CAPABILITY_FLAGS["strata_on_main"], components):
         return False
+    if not MAIN_ROUTE_FOR_LEGACY and model_bytes and generation_of(MODEL_FILES[build], model_bytes) == TIER_V2_NAME:
+        return False                                          # an installed v2 file stays on strata-q4-lite until it is updated (MAIN_ROUTE_FOR_LEGACY)
     vram = vram_gib if vram_gib is not None else route_vram_gib(be)
     if qwen4_fit.fits_card(build, vram, ctx, model_bytes=model_bytes) is not False:
         return False

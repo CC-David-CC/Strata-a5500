@@ -82,12 +82,29 @@ class RouteRule(unittest.TestCase):
                 self.assertTrue(F.uses_main_converter("Compact", "cuda", env={}, ram_gib=64.0))
 
     def test_the_installed_file_decides_v2_fits_a_16_gb_card_v3_does_not(self):
+        v3 = F.FILES[F.MODEL_FILES["Compact"]][0]
         with declares("strata_on_main"):
-            self.assertFalse(self.main("Compact", "cuda", 16.0, model_bytes=V2["Compact"]))
-            self.assertTrue(self.main("Compact", "cuda", 16.0, model_bytes=F.FILES[F.MODEL_FILES["Compact"]][0]))
-            self.assertTrue(self.main("Compact", "cuda", 16.0))                          # no file yet: a new install is v3
-            self.assertTrue(self.main("Compact", "cuda", 12.0, model_bytes=V2["Compact"]))
-            self.assertTrue(self.main("Balanced", "cuda", 24.0, model_bytes=V2["Balanced"]))     # v2 Balanced spills a 24 GB card too
+            self.assertTrue(self.main("Compact", "cuda", 16.0))                          # no file yet: a new install is v3, which spills a 16 GB card
+            self.assertTrue(self.main("Compact", "cuda", 16.0, model_bytes=v3))
+            self.assertTrue(self.main("Compact", "cuda", 12.0, model_bytes=v3))
+            self.assertTrue(self.main("Balanced", "cuda", 24.0, model_bytes=F.FILES[F.MODEL_FILES["Balanced"]][0]))
+            self.assertFalse(self.main("Compact", "cuda", 24.0, model_bytes=v3))
+            self.assertTrue(self.main("Ultra", "cuda", 24.0, model_bytes=F.FILES[F.MODEL_FILES["Ultra"]][0]))        # Ultra stays v2-era: judged like any other
+
+    def test_an_installed_v2_file_stays_on_q4_lite_until_it_is_updated(self):
+        # measured on the owner PC (RTX 5070 12 GB): v2 Compact answers 77 / 74 tok/s on q4-lite and 46 / 28 tok/s on the main route, so a v2 install keeps what it ran on; the update then judges v3
+        with declares("strata_on_main"):
+            for build in ("Compact", "Balanced"):
+                for vram in (8.0, 12.0, 16.0, 24.0):
+                    self.assertFalse(self.main(build, "cuda", vram, model_bytes=V2[build]), (build, vram))
+            self.assertFalse(F.uses_main_converter("Compact", "sycl", env={}, vram_gib=12.0, ram_gib=64.0, model_bytes=V2["Compact"]))
+            # forced on, a v2 file goes to the main route like any other
+            self.assertTrue(F.uses_main_converter("Compact", "cuda", env=ON, vram_gib=12.0, ram_gib=64.0, model_bytes=V2["Compact"]))
+            # the rule of the brief, literally: judge a v2 file by the fit numbers (MAIN_ROUTE_FOR_LEGACY)
+            with mock.patch.object(F, "MAIN_ROUTE_FOR_LEGACY", True):
+                self.assertTrue(self.main("Compact", "cuda", 12.0, model_bytes=V2["Compact"]))
+                self.assertFalse(self.main("Compact", "cuda", 16.0, model_bytes=V2["Compact"]))          # v2 fits a 16 GB card, v3 does not
+                self.assertTrue(self.main("Balanced", "cuda", 24.0, model_bytes=V2["Balanced"]))
 
     def test_the_switch_forces_either_route(self):
         with declares("strata_on_main"):

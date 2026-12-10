@@ -16,7 +16,7 @@ const finish = async (native, id) => { for (let i = 0; i < 600; i++) { const job
 const until = async (cond, what) => { for (let i = 0; i < 600; i++) { if (cond()) return; await new Promise(r => setTimeout(r, 10)); } throw new Error(`never happened: ${what}`); };
 
 /** One installed Qwen4 Compact on the standalone engine; `update` is what Control's installed-model row says (null = the v3 file already), `modelUpdate` what Control does for the update (null = a Control without the command). */
-function fixture({ update = { from: 'v2', to: 'v3', old_bytes: 11_489_329_152, new_bytes: 15_262_613_504, converted: false }, modelUpdate = undefined } = {}) {
+function fixture({ update = { from: 'v2', to: 'v3', old_bytes: 11_489_329_152, new_bytes: 15_262_613_504, converted: false }, modelUpdate = undefined, nativeAt = null } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'strata-tier-update-'));
   const install = join(root, 'install'), data = join(root, 'host-data'), home = join(root, 'home'), modelsDir = join(home, 'models');
   for (const d of [install, data, modelsDir]) mkdirSync(d, { recursive: true });
@@ -27,7 +27,9 @@ function fixture({ update = { from: 'v2', to: 'v3', old_bytes: 11_489_329_152, n
   const strata = join(folder, 'Qwen4-35B-A3B-Compact.strata'), ple = join(folder, 'Qwen4-35B-A3B-PLE-Q4.gguf');
   writeFileSync(strata, 'V2'); writeFileSync(ple, 'P');
   const configPath = join(install, 'strata-qwen4-35b-a3b-compact.json');
-  writeFileSync(configPath, JSON.stringify({ exe: 'component:strata-q4-lite/strata-q4-lite', arch: 'qwen4exp_q4_lite', args: ['--model', strata, '--ple-gguf', ple, '--max-ctx', '131072'], model_name: 'qwen4-35b-a3b-compact', port: 8080 }));
+  let args = ['--model', strata, '--ple-gguf', ple, '--max-ctx', '131072'];
+  if (nativeAt) { const gguf = join(folder, ...nativeAt, 'Compact.gguf'); mkdirSync(join(folder, ...nativeAt), { recursive: true }); writeFileSync(gguf, 'G'); args = ['--pack', join(folder, ...nativeAt, 'pack'), '--native', gguf, '--native-dense-gguf', gguf, '--ple-gguf', ple, '--kv-grow', '--max-context', '131072']; }
+  writeFileSync(configPath, JSON.stringify({ exe: 'component:strata-q4-lite/strata-q4-lite', arch: 'qwen4exp_q4_lite', args, model_name: 'qwen4-35b-a3b-compact', port: 8080 }));
   writeFileSync(process.env.STRATA_SETTINGS_FILE, JSON.stringify({ data_dir: join(root, 'host-owned', 'Strata-data'), data_dir_at: 1700000000 }));
   const calls = [];
   const control = {
@@ -150,4 +152,19 @@ test('a Control without the command says so plainly instead of failing oddly', a
     assert.equal(job.state, 'error');
     assert.match(job.error, /needs the installed Strata app/);
   } finally { await f.native.close(); f.cleanup(); }
+});
+
+test('a Compact on the main route (models/qwen4-35b-a3b/main/compact/Compact.gguf) or a Mac conversion is not taken for the persons own GGUF folder: a later Load would ask the installer for the tier file inside it', async () => {
+  for (const at of [['main', 'compact'], ['metal', 'compact']]) {
+    const f = fixture({ nativeAt: at });
+    try {
+      await f.native.refresh(true);
+      assert.equal(rowOf(f.native).ownGgufDir, undefined, at.join('/'));
+    } finally { await f.native.close(); f.cleanup(); }
+  }
+  const own = fixture({ nativeAt: ['somewhere', 'compact'] });          // a GGUF in a folder of the person's own: still remembered as theirs (#3199)
+  try {
+    await own.native.refresh(true);
+    assert.match(String(rowOf(own.native).ownGgufDir), /somewhere/);
+  } finally { await own.native.close(); own.cleanup(); }
 });
