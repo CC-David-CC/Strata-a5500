@@ -20146,6 +20146,15 @@ int main(int argc, char** argv) {
             // every RAM entry is read back (the session RESTORE's limits and RAM check); one that does not read back is dropped
             // and the RAM tier's choice stands.  Never borrowed from (it comes back whole).
             bool from_ssd = false;
+            bool read_spill_file = false;
+            const char* kv_source = "resident";
+            // A VRAM-tagged parked image may have lost its device mirror before
+            // restoration. Charge host RAM only for proven host-only images.
+            auto parked_source = [](const strata::core::SavedConversation& image) {
+                return image.stage_images.empty() && !image.kv.empty() &&
+                    std::none_of(image.kv.begin(), image.kv.end(), [](const auto& layer) { return layer.dev_tag != 0; })
+                    ? "host_ram" : "unknown";
+            };
             strata::core::ConversationCache::Match taken = parked;   // the match whose image is restored: RAM's, or the SSD tier's
             // 2c: a conversation the background writer still holds is still in RAM: when it serves this prompt best it is taken
             // back as it is (waiting for the one write in flight, if it is that one) and its SSD copy dropped - no read.
@@ -20214,7 +20223,7 @@ int main(int argc, char** argv) {
                         if (strata::core::conversation_session_read_limits(limits, ss, g, use_mtp ? &mtp.kv_state() : nullptr,
                                 (uint64_t) o.max_context, (uint64_t) std::max(o.prompt_cache, 1), why) &&
                             spill.take_serial(sp.serial, *spill_id, limits, image, why))
-                            from_ssd = true;
+                            read_spill_file = from_ssd = true;
                         else
                             spill.drop_serial(sp.serial);   // (limits that cannot be formed: the entry cannot be read here either)
                     } catch (const std::bad_alloc&) {
@@ -20645,6 +20654,7 @@ int main(int argc, char** argv) {
 #ifdef STRATA_WITH_LOOP
                 loop_key_cached = donor->loop_key;
 #endif
+                kv_source = parked_source(*donor);
                 resume = parked.tokens;
                 from_live = false;
                 conversations.count_borrow();
@@ -20702,6 +20712,7 @@ int main(int argc, char** argv) {
 #ifdef STRATA_WITH_LOOP
                 loop_key_cached = incoming->loop_key;
 #endif
+                kv_source = read_spill_file ? "local_disk" : parked_source(*incoming);
                 resume = taken.tokens;   // (parked.tokens unless the image came from the SSD tier)
                 from_live = taken.live;
                 if (!swapped_parked && std::getenv("STRATA_SNAPSHOT_FULL_CAPTURE") == nullptr) {
@@ -20900,7 +20911,15 @@ int main(int argc, char** argv) {
                 part_at.clear();
                 std::fill(part_next.begin(), part_next.end(), pp_next_check);
             }
-            std::printf("RESUME %lld\n", (long long) resume);   // before reading: this many prompt tokens are reused
+            // A worker that records use needs the actual read boundary, including
+            // an explicitly recomputed checkpoint. Keep the legacy wire format by default.
+            const char* report_source = std::getenv("STRATA_REPORT_REUSE_SOURCE");
+            if (report_source && std::strcmp(report_source, "1") == 0) {
+                std::printf("RESUME %lld %s %lld\n", (long long) resume,
+                            read_from ? kv_source : "cold", (long long) read_from);
+            } else {
+                std::printf("RESUME %lld\n", (long long) resume);
+            }
             strata::core::progress_at("reading the prompt, from token", read_from);
             std::fflush(stdout);
             // A SHORT PART OF THE PROMPT - the new message of a chat that continues from a checkpoint, the assistant

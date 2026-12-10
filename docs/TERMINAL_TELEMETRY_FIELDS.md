@@ -1,5 +1,17 @@
 # Terminal telemetry field contract (schema v1)
 
+The single-slot generation protocol can report where a reused prompt prefix came from. Set `STRATA_REPORT_REUSE_SOURCE=1` in the engine process to receive `RESUME <matched> <source> <reused>`. The final count includes only tokens the engine can use without evaluating them again. A forced recompute can reduce it below the matched prefix length.
+
+| Source | Observation |
+|---|---|
+| `cold` | The engine reads from token zero. |
+| `resident` | The current live conversation supplies the prefix. |
+| `host_ram` | The engine restored a parked host-memory image. |
+| `local_disk` | The native spill reader loaded the selected image from disk. |
+| `unknown` | A device mirror or a multi-stage image prevents a single-source attribution. |
+
+By default the engine emits `RESUME <matched>`. A consumer that needs source attribution must check for the extended fields. A missing source or count provides no billing classification.
+
 This is the source map for the current `strata status`, `strata monitor`, and `strata logs` surfaces. The authoritative read-only response is `GET /v1/telemetry`; `terminal/strata_cli/client.py` validates and bounds it before display. The server builds v1 in `terminal/serve/server.py` from its current metrics, status, scheduler, engine samples and GPU sampler. A snapshot is a momentary observation, not a transaction across all subsystems. `sampled_at` is server wall-clock seconds for telemetry snapshots; the status-only fallback uses local receipt time because that older endpoint supplies no current sample clock. Age and rate labels must be tied to the relevant interval.
 
 `--` or JSON `null` means unavailable. Zero is used only when a source reports zero. The client accepts at most 2 MiB of JSON, 16 devices, 64 slots, 50 active and 50 recent requests, 32 activity events and 16 stages. Text is shortened and stripped of control characters. An instance change resets client-derived rates, selected-row identity and display histories. Monitor history retains at most 32 samples for each of at most 16 current selected cards, server output, processed batch rows, pre-admission queue count and each of at most 16 configured replica batch series. Absent or duplicate current sensors and failed collection append a gap instead of connecting unrelated samples. A missing newest value hides its output or work trend. The Overview also treats an engine batch or stage sample older than five seconds as unavailable; Serving and Engine detail retain its last value with the reported age.
