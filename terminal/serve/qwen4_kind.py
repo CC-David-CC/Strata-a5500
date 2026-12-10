@@ -267,7 +267,8 @@ def extra_args(cfg: dict, base_args: list, exe: str | None = None, *, announce: 
     build = qwen4_family.build_of_config(cfg, args)                         # (#8403: the file the start names says the build when the config's model_name is a name of the person's)
     be = str(cfg.get("backend") or "cuda").lower()
     metal = qwen4_family.uses_metal_converter(build, be)                   # a .strata tier on a Mac: the converted GGUF on `strata` (--mtp <rt> with the --spec 2 already in the arguments)
-    main_conv = qwen4_family.is_main_converted_config(cfg, args) or qwen4_family.uses_main_converter(build, be)
+    # a config that is not converted is on the route its setup chose (the default rule judges a fresh install against the card; it is never applied to a saved start): only the switch STRATA_QWEN4_ON_MAIN=1 says main here
+    main_conv = qwen4_family.is_main_converted_config(cfg, args) or (qwen4_family.qwen4_on_main_forced() is True and qwen4_family.uses_main_converter(build, be))
     on_strata = main_conv or not qwen4_family.uses_standalone_host(build or qwen4_family.build_of_file(qwen4_family.model_arg(args)), be)        # the program `strata` (the GGUF builds, Mac tiers, and CUDA/HIP/SYCL main-route tiers): `--vision` is a bare switch there and the reader is the config's "vision" section
     if on_strata and "--vision" in args:
         args = bare_vision(args)                                          # an older Load wrote `--vision <Vision.strata>` (issue 7905): the engine would stop at "unknown argument"

@@ -61,7 +61,7 @@ class Table(unittest.TestCase):
         self.assertTrue(fam["qwen4"])
         for name, (size, sha) in qwen4_family.FILES.items():
             self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", sha), name)
-        self.assertEqual([qwen4_family.size_of(qwen4_family.build_file(b)) for b in qwen4_family.BUILDS], [11_489_329_152, 22_636_199_936, 28_078_309_376])
+        self.assertEqual([qwen4_family.size_of(qwen4_family.build_file(b)) for b in qwen4_family.BUILDS], [15_262_613_504, 24_869_666_816, 28_078_309_376])        # v3 Compact and Balanced, Ultra v2
 
     def test_it_is_not_in_the_tables_other_tests_pin(self):
         for table in (setup.FAMILIES, setup.OWN_PATH_FAMILIES, setup.HY4_FAMILIES, setup.INKLING_FAMILIES, setup.LING32_FAMILIES):
@@ -998,7 +998,7 @@ class ConfigAndCatalog(unittest.TestCase):
             for name in ("Compact", "Balanced", "Ultra"):
                 self.assertIn(name, s.own_size_names())
             size = s.own_size("qwen4-35b-a3b", "Compact")
-            self.assertEqual(size["download_gb"], round((11_489_329_152 + 11_520_226_288 + 893_190_144 + 375_226_368) / 1e9, 1))     # model + PLE-Q4 + Vision + MTP
+            self.assertEqual(size["download_gb"], round((15_262_613_504 + 11_520_226_288 + 893_190_144 + 375_226_368) / 1e9, 1))     # model (v3) + PLE-Q4 + Vision + MTP
             self.assertTrue(size["qwen4"])
             self.assertEqual(s.sizes_of(setup.MODELS, "qwen4-35b-a3b"), ["Compact", "Balanced", "Ultra", "UD-Q4_K_XL", "UD-IQ4_XS", "UD-IQ3_XXS", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "GSQ-RCO-IQ2_S", "GSQ-RCO-Q2_K_XL", "GSQ-RCO-IQ3_XXS", "GSQ-RCO-IQ3_S"])
         with qwen4_switch(False), mock.patch.object(M.Strata, "data_dir", return_value=Path(tempfile.gettempdir()) / "no-such-strata-dir"):
@@ -1009,7 +1009,7 @@ class ConfigAndCatalog(unittest.TestCase):
     def test_the_fit_row_follows_the_build_rule_and_the_engine_pick(self):
         s = M.Strata(HERE.parent)
         row = s.qwen4_fit_row("Compact", 32.0, [{"vendor": "nvidia", "vram_gb": 16.0, "arch": "86", "usable": True}])
-        self.assertEqual((row["build"], row["recommended"], row["mode"], row["backend"]), ("Compact", True, "resident", "cuda"))
+        self.assertEqual((row["build"], row["recommended"], row["mode"], row["backend"]), ("Compact", True, "hybrid", "cuda"))        # the v3 file (14.2 GiB) and its context do not fit a 16 GB card: card + RAM
         self.assertEqual(row["engine"]["key"], "rtx30")
         big = s.qwen4_fit_row("Ultra", 128.0, [{"vendor": "nvidia", "vram_gb": 32.0, "arch": "120", "usable": True}])
         self.assertTrue(big["recommended"])
@@ -1031,7 +1031,7 @@ class ConfigAndCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             files = M.expected_files(setup, "qwen4-35b-a3b", "Balanced", Path(d), False)
             self.assertEqual([Path(f["path"]).name for f in files], ["Qwen4-35B-A3B-Balanced.strata", "Qwen4-35B-A3B-PLE-Q4.gguf"])
-            self.assertEqual(files[0]["bytes"], 22_636_199_936)
+            self.assertEqual(files[0]["bytes"], 24_869_666_816)
             self.assertEqual(Path(files[0]["path"]).parent, Path(d) / "qwen4-35b-a3b")
             both = M.expected_files(setup, "qwen4-35b-a3b", "Compact", Path(d), True)
             self.assertEqual([(Path(f["path"]).name, f["role"]) for f in both], [("Qwen4-35B-A3B-Compact.strata", "model"), ("Qwen4-35B-A3B-PLE-Q4.gguf", "ple"), ("Qwen4-35B-A3B-Vision.strata", "vision")])
