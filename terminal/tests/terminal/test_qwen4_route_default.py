@@ -197,7 +197,7 @@ class EngineDeclares(unittest.TestCase):
         import package_engine
         with mock.patch.object(package_engine, "_build_machine_runpaths", return_value=[]):
             self.assertNotIn("features", self.build("cuda", ""))                         # the Strata engine itself
-            self.assertNotIn("features", self.build("sycl", "q4_lite", variant="port"))          # the SYCL port package has its own features rule (build_sycl_port_*)
+            self.assertEqual(self.build("sycl", "q4_lite", variant="port")["features"], ["strata_on_main"])   # 0.2.30: the SYCL port package declares the main route too (its `strata` is the q4_lite engine with the Q4S route); build_sycl_port_* add strata_tiers
             self.assertEqual(self.build("cuda", "q4_lite", features=["x"])["features"], ["strata_on_main", "x"])
 
     def test_the_manifest_word_is_the_one_the_control_reads(self):
