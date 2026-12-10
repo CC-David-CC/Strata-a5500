@@ -51,6 +51,18 @@ class V3UpdateOnTheModelScreen(Base):
             self.assertIn("Update available: v3", t)
             self.assertIn("Press u to update", t)
             self.assertIn("keeps working", t)
+            self.assertNotIn("v3 may run slower on this PC", t)                         # the AMD line only when the catalog row carries it
+        self.run_app(case, ctx=ctx)
+
+    def test_the_amd_line_is_added_when_the_row_carries_it(self):
+        ctx, row = self.ctx_with_update()
+        row.update_hint = "v3 may run slower on this PC."
+
+        async def case(app, pilot, ctx):
+            await on_compact(app, pilot)
+            self.assertIn("v3 may run slower on this PC.", flat(app))
+            await press(pilot, "u")
+            self.assertIn("v3 may run slower on this PC.", flat(app))
         self.run_app(case, ctx=ctx)
 
     def test_no_offer_for_a_model_that_is_up_to_date(self):

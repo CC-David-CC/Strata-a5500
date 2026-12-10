@@ -564,7 +564,7 @@ class ModelScreen(Base):
                 if r.credit:
                     out.append(f"{r.credit}.\n", style=MUTE)
                 if r.update and r.family == "qwen4-35b-a3b":
-                    out.append(f"Update available: v3 ({self.update_words(r)}). Press u to update. The v2 file you have keeps working until the new one is downloaded and checked; it is deleted last.\n", style=WARN)
+                    out.append(f"Update available: v3 ({self.update_words(r)}). Press u to update. The v2 file you have keeps working until the new one is downloaded and checked; it is deleted last." + (f" {r.update_hint}" if r.update_hint else "") + "\n", style=WARN)
                 elif r.update:
                     out.append("A newer file of this model is available (re-run setup for it); the one you have keeps working and is not deleted.\n", style=MUTE)
                 if r.verdict != "fits":
@@ -627,7 +627,7 @@ class ModelScreen(Base):
 
         self.app.push_screen(ConfirmScreen(f"Update {r.title} to the v3 file?",
                                            f"About {self.update_words(r)} are downloaded next to the file you have, checked, and put in place; the old file is deleted last. "
-                                           "If anything fails the model keeps running as it is. Stop the model first if it is running.",
+                                           "If anything fails the model keeps running as it is. Stop the model first if it is running." + (f" {r.update_hint}" if r.update_hint else ""),
                                            [("go", "Update now"), ("no", "Later")]), done)
 
     def start_update(self, r, cfg: Path) -> None:
