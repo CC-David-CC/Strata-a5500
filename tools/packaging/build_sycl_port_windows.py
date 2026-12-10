@@ -38,6 +38,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 PACK = REPO / "tools" / "packaging"
 FEATURE = "strata_tiers"
+MIN_RUNTIME_AOT = "0.1.78"       # the first Control that judges a Windows SYCL row by the card (feed.SYCL_WINDOWS_ARCH_GATED_FROM)
 SHAPE = "q4_lite"
 
 
@@ -219,6 +220,8 @@ def main(argv=None) -> int:
             search += ["--search", d]
         archs = [x.strip() for x in a.aot.replace(";", ",").split(",") if x.strip()]
         arch_args = [item for x in archs for item in ("--arch", x)]
+        if "spir64" not in archs:           # pure AOT, no SPIR-V fallback: only a Control that knows the card rule (0.1.78) may install it (the row in the feed carries the same min_runtime), as build_sycl_port_linux.sh does
+            arch_args += ["--min-runtime", MIN_RUNTIME_AOT]
         out.mkdir(parents=True, exist_ok=True)
         cmd = [a.python, str(PACK / "package_engine.py"), "--src", str(stage), "--backend", "sycl", "--version", ver, "--out", str(out), *arch_args,
                "--platform", "windows-x86_64", "--build-id", f"release-{ver}-sycl-win-port", "--entrypoint", "strata.exe", "--shape", SHAPE, "--variant", a.variant,

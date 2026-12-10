@@ -56,6 +56,15 @@ class PortPackagersKeepTheWord(unittest.TestCase):
         self.assertNotRegex(text, r'data\["features"\] = \[FEATURE\]')
         self.assertIn('- {"strata_on_main"}', text)                    # a manifest with only the main-route word is fine without --serves
 
+    def test_windows_pure_aot_package_says_min_runtime(self):
+        text = (PACK / "build_sycl_port_windows.py").read_text(encoding="utf-8")
+        self.assertIn('if "spir64" not in archs:', text)
+        self.assertIn('arch_args += ["--min-runtime", MIN_RUNTIME_AOT]', text)
+        m = re.search(r'^MIN_RUNTIME_AOT = "([0-9.]+)"', text, re.M)
+        self.assertTrue(m and m.group(1) == "0.1.78")
+        from strata_control import feed
+        self.assertEqual(feed.SYCL_WINDOWS_ARCH_GATED_FROM, m.group(1))
+
     def test_linux_packager_adds_strata_tiers_to_the_words_it_finds(self):
         text = (PACK / "build_sycl_port_linux.sh").read_text(encoding="utf-8")
         self.assertRegex(text, r'd\["features"\] = sorted\(set\(d\.get\("features"\) or \[\]\) \| \{"strata_tiers"\}\)')
