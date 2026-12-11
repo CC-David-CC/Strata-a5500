@@ -126,6 +126,22 @@ class PlannedEngine(unittest.TestCase):
             with s, h, c, mock.patch.object(F, "sycl_tiers_platform", return_value=True):
                 self.assertFalse(set(F.BUILDS) & set(F.offered_builds("sycl")), pkg)
 
+    def test_the_choice_is_made_from_the_kept_feed_for_this_pc(self):
+        """FAIL 4 end to end: the kept feed holds the Windows SYCL port (built for bmg-g31) next to the old GGUF-strata SYCL engine; the B70 is offered the port and lists the tiers, an older Arc card (the port is
+        refused for it) is offered nothing that declares them and lists none."""
+        from strata_control import shape_engine
+        old = parsed(entry(variant="", version="0.1.74", archs=["intel-arc"], min_runtime=None))
+        port = parsed(entry())
+        feed = SimpleNamespace(shape_engines=(old, port), sequence=7)
+        b70 = {"platform": "windows-x86_64", "backend": "sycl", "runtime": "0.1.79", "intel_archs": ["bmg-g31"]}
+        a750 = {"platform": "windows-x86_64", "backend": "sycl", "runtime": "0.1.79", "intel_archs": ["dg2"]}
+        for hw, tiers in ((b70, True), (a750, False)):
+            shape_engine._PLANNED.clear()
+            with mock.patch("strata_control.feed_models.cached_feed", return_value=feed), mock.patch("strata_control.updater.detect_hardware", return_value=hw), \
+                    mock.patch("strata_control.shape_engine.installed", return_value=[]), mock.patch.object(F, "sycl_tiers_platform", return_value=True):
+                self.assertEqual(bool(set(F.BUILDS) & set(F.offered_builds("sycl"))), tiers, hw)
+        shape_engine._PLANNED.clear()
+
     def test_an_installed_engine_speaks_for_itself(self):
         s, h, c = self.planned(parsed(entry(features=["strata_on_main", "strata_tiers"])), installed=[SimpleNamespace(version="0.1.74", exe=Path("/e/strata"), raw={})])
         with s, h, c:
