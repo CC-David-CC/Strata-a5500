@@ -12331,7 +12331,7 @@ def qwen4_update_tier(cfg_path: Path, *, fetch=None, free_bytes=None, running=No
         ctx_n = None
     par = cfg.get("parallel") if isinstance(cfg.get("parallel"), int) and not isinstance(cfg.get("parallel"), bool) else 1
     # the route of the NEW file: where the tier is on the main route already it stays there (also by the switch); else the default rule judges v3 against this card
-    to_main = was_main or qwen4_family.uses_main_converter(build, be, env=env, parallel=par, vram_gib=vram_gib, ctx=ctx_n, model_bytes=qwen4_family.FILES[name][0])
+    to_main = was_main or qwen4_family.uses_main_converter(build, be, env=env, parallel=par, vram_gib=vram_gib, ctx=ctx_n, model_bytes=qwen4_family.FILES[name][0], pictures=qwen4_family.config_pictures(cfg, args))
     size, sha = qwen4_family.FILES[name]
     path = folder / name
 
@@ -13109,7 +13109,7 @@ def qwen4_main_prepare_if_needed(
             size_now = have.stat().st_size if have is not None and have.is_file() else None
         except OSError:
             size_now = None
-        if not qwen4_family.uses_main_converter(build, be, env=env, components=components, parallel=par, vram_gib=vram_gib, ctx=ctx_n, model_bytes=size_now):
+        if not qwen4_family.uses_main_converter(build, be, env=env, components=components, parallel=par, vram_gib=vram_gib, ctx=ctx_n, model_bytes=size_now, pictures=qwen4_family.config_pictures(cfg, args)):
             return cfg
         if have is None:
             return cfg
@@ -13403,7 +13403,7 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
                                    effort=effort, ple_asked=ple_asked, kv=kv, vision=vision, loop_on=loop_on)
     tier_now = folder / qwen4_family.MODEL_FILES[model] if model in qwen4_family.BUILDS else None         # the file that is on the disk (v2 or v3) decides how big the tier is for the route rule; none yet: the current pin (v3)
     tier_bytes = tier_now.stat().st_size if (tier_now is not None and tier_now.is_file()) else None
-    if qwen4_family.uses_main_converter(model, backend, vram_gib=0.0 if unified else vram_gib, ctx=ctx, model_bytes=tier_bytes, ram_gib=ram_gib):          # a .strata tier on CUDA/SYCL main `strata` (STRATA_QWEN4_ON_MAIN=1/0 forces; else the default rule: it does not fit the card and the engine declares strata_on_main): falls back cleanly to strata-q4-lite when disk is short
+    if qwen4_family.uses_main_converter(model, backend, vram_gib=0.0 if unified else vram_gib, ctx=ctx, model_bytes=tier_bytes, ram_gib=ram_gib, pictures=vision):          # a .strata tier on CUDA/SYCL main `strata` (STRATA_QWEN4_ON_MAIN=1/0 forces; else the default rule: it does not fit the card and the engine declares strata_on_main): falls back cleanly to strata-q4-lite when disk is short
         rc_main = install_qwen4_main(a, family, fam, gpu, hip, amd, cuda_tk, port, adopted, model=model, ctx=ctx, tag=tag, folder=folder, own=own, backend=backend, vram_gib=vram_gib, ram_gib=ram_gib,
                                      unified=unified, mtp_mode=mtp_mode, effort=effort, ple_asked=ple_asked, kv=kv, vision=vision, loop_on=loop_on)
         if rc_main is not None:

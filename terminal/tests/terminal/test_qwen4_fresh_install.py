@@ -118,8 +118,9 @@ class IntelCardReachesTheRule(unittest.TestCase):
             F._ARC_VRAM.clear()
             with declares("strata_on_main", "strata_tiers"), self.cards(gib):
                 self.assertEqual(F.route_vram_gib("sycl"), gib)
-                self.assertEqual(F.uses_main_converter("Compact", "sycl", env={}, ram_gib=64.0), main, gib)          # no vram_gib passed: the card is read
-                self.assertEqual(F.program_for("Compact", "sycl", env={}, ram_gib=64.0) == F.GGUF_PROGRAM, main, gib)
+                self.assertEqual(F.uses_main_converter("Compact", "sycl", env={}, ram_gib=64.0, pictures=False), main, gib)          # no vram_gib passed: the card is read (pictures off: the Intel main route has no reader)
+                self.assertEqual(F.program_for("Compact", "sycl", env={}, ram_gib=64.0, pictures=False) == F.GGUF_PROGRAM, main, gib)
+                self.assertFalse(F.uses_main_converter("Compact", "sycl", env={}, ram_gib=64.0), gib)                              # pictures on (the default): q4-lite on every Intel card
         F._ARC_VRAM.clear()
 
     def test_balanced_v3_is_main_on_a_24_gb_arc_card_and_no_card_is_not_judged(self):
@@ -127,12 +128,20 @@ class IntelCardReachesTheRule(unittest.TestCase):
         os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
         F._ARC_VRAM.clear()
         with declares("strata_on_main"), self.cards(24.0):
-            self.assertTrue(F.uses_main_converter("Balanced", "sycl", env={}, ram_gib=64.0))
+            self.assertTrue(F.uses_main_converter("Balanced", "sycl", env={}, ram_gib=64.0, pictures=False))
         F._ARC_VRAM.clear()
         with declares("strata_on_main"), mock.patch("strata_control.intel_app.arc_cards", return_value=[]):
             self.assertIsNone(F.route_vram_gib("sycl"))
             self.assertFalse(F.uses_main_converter("Compact", "sycl", env={}, ram_gib=64.0))
         F._ARC_VRAM.clear()
+
+
+class SavedConfigPictures(unittest.TestCase):
+    def test_a_saved_config_says_whether_it_reads_pictures(self):
+        """The update and the Load-time prepare ask the route rule with the config's own picture setting (Intel: pictures off may go to the main route)."""
+        self.assertTrue(F.config_pictures(Q4L_CFG))
+        self.assertFalse(F.config_pictures({**Q4L_CFG, "args": [a for a in Q4L_CFG["args"][:-2]]}))
+        self.assertTrue(F.config_pictures({**MAIN_CFG}))
 
 
 class PlannedEngine(unittest.TestCase):

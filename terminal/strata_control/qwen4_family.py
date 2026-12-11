@@ -119,7 +119,20 @@ def route_ram_gib() -> float | None:
         return None
 
 
-def main_route_default(build=None, backend=None, *, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None, env: dict | None = None, components=None) -> bool:
+#: Does the main `strata` route read pictures on this backend?  NVIDIA and AMD: yes (strata-vision runs beside it).  Intel Arc: NO - the SYCL package holds `strata` and `strata-q4-lite` only, and strata-q4-lite reads
+#: pictures itself, so on Intel a tier with Read pictures on stays on strata-q4-lite (main_route_default) and vision_ready says no for the main route (a forced STRATA_QWEN4_ON_MAIN=1 starts without pictures, with its note).
+MAIN_ROUTE_PICTURES = {"cuda": True, "hip": True, "sycl": False}
+
+
+def config_pictures(cfg, args=None) -> bool:
+    """Does this saved run config read pictures (`--vision` in its arguments or a "vision" section)?  What the route rule asks on Intel Arc."""
+    if not isinstance(cfg, dict):
+        return DEFAULT_VISION
+    arg_list = [str(a) for a in (args if args is not None else (cfg.get("args") or []))]
+    return "--vision" in arg_list or bool(cfg.get("vision"))
+
+
+def main_route_default(build=None, backend=None, *, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None, env: dict | None = None, components=None, pictures: bool | None = None) -> bool:
     """The default route rule (see QWEN4_ON_MAIN_ENV above), WITHOUT the switch: True when the backend is CUDA or SYCL, the installed engine declares `strata_on_main`, the tier does not fit `vram_gib`
     (None: read from the card where that is possible) with the file at hand (`model_bytes`: v2 or v3 size; None: the current pin), and this PC's RAM (`ram_gib`, None: read) covers the main route's own need
     (qwen4_fit.main_ram_need_gib: the spilled experts stay in RAM and the engine holds its own working memory too; short of that the standalone `strata-q4-lite`, which needs less, stays).
@@ -129,6 +142,8 @@ def main_route_default(build=None, backend=None, *, vram_gib=None, ctx=None, mod
     be = str(backend or "cuda").strip().lower()
     if be not in MAIN_DEFAULT_BACKENDS or not engine_declares(ENGINE_CAPABILITY_FLAGS["strata_on_main"], components):
         return False
+    if not MAIN_ROUTE_PICTURES.get(be, True) and (DEFAULT_VISION if pictures is None else bool(pictures)):
+        return False                                          # Intel Arc: the main route has no picture reader, so a tier that reads pictures (the default: `pictures` None) stays on strata-q4-lite
     if not MAIN_ROUTE_FOR_LEGACY and model_bytes and generation_of(MODEL_FILES[build], model_bytes) == TIER_V2_NAME:
         return False                                          # an installed v2 file stays on strata-q4-lite until it is updated (MAIN_ROUTE_FOR_LEGACY)
     vram = vram_gib if vram_gib is not None else route_vram_gib(be)
@@ -138,17 +153,17 @@ def main_route_default(build=None, backend=None, *, vram_gib=None, ctx=None, mod
     return ram is None or float(ram) >= qwen4_fit.main_ram_need_gib(build, vram, ctx, model_bytes=model_bytes)
 
 
-def qwen4_on_main_enabled(env: dict | None = None, components=None, *, build=None, backend=None, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None) -> bool:
+def qwen4_on_main_enabled(env: dict | None = None, components=None, *, build=None, backend=None, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None, pictures: bool | None = None) -> bool:
     """Is the Qwen4 `.strata`-on-main-`strata` route active?  STRATA_QWEN4_ON_MAIN says it when it is set (1/true/on/yes: yes, 0/false/off/no: no).  Unset: the rule main_route_default decides, for the
     build and backend named (without them there is nothing to judge: False, `strata-q4-lite`).  A manifest that does not declare "strata_on_main" (the released 0.1.78 engine) never gets the main route
     by default."""
     forced = qwen4_on_main_forced(env)
     if forced is not None:
         return forced
-    return main_route_default(build, backend, vram_gib=vram_gib, ctx=ctx, model_bytes=model_bytes, ram_gib=ram_gib, env=env, components=components)
+    return main_route_default(build, backend, vram_gib=vram_gib, ctx=ctx, model_bytes=model_bytes, ram_gib=ram_gib, env=env, components=components, pictures=pictures)
 
 
-def uses_main_converter(build=None, backend=None, *, env: dict | None = None, components=None, parallel: int = 1, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None) -> bool:
+def uses_main_converter(build=None, backend=None, *, env: dict | None = None, components=None, parallel: int = 1, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None, pictures: bool | None = None) -> bool:
     """Is this build a `.strata` tier running on the main `strata` engine on CUDA / HIP / SYCL (converted dense GGUF + in-place `.strata` experts)?  By the switch, else by the default rule (qwen4_on_main_enabled).
     `vram_gib`, `ctx` and `model_bytes` (the installed file's size) are what the rule judges the fit with; a caller that does not know them gets the card read where possible and the current pin.
     Per plan §8 Q1, multi-request runs (`parallel > 1`) stay on `strata-q4-lite` until continuous batching is enabled on the main Qwen4 route."""
@@ -163,13 +178,13 @@ def uses_main_converter(build=None, backend=None, *, env: dict | None = None, co
         par = 1
     if par > 1:
         return False
-    return qwen4_on_main_enabled(env=env, components=components, build=build, backend=be, vram_gib=vram_gib, ctx=ctx, model_bytes=model_bytes, ram_gib=ram_gib)
+    return qwen4_on_main_enabled(env=env, components=components, build=build, backend=be, vram_gib=vram_gib, ctx=ctx, model_bytes=model_bytes, ram_gib=ram_gib, pictures=pictures)
 
 
-def program_for(build=None, backend=None, *, env: dict | None = None, components=None, parallel: int = 1, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None) -> str:
+def program_for(build=None, backend=None, *, env: dict | None = None, components=None, parallel: int = 1, vram_gib=None, ctx=None, model_bytes=None, ram_gib=None, pictures: bool | None = None) -> str:
     """The program of the component this build runs on for this backend (no backend means cuda; an unknown build is the GGUF build's `strata`).  The route rule's inputs (vram_gib, ctx, model_bytes, ram_gib) are
     uses_main_converter's."""
-    if uses_main_converter(build, backend, env=env, components=components, parallel=parallel, vram_gib=vram_gib, ctx=ctx, model_bytes=model_bytes, ram_gib=ram_gib):
+    if uses_main_converter(build, backend, env=env, components=components, parallel=parallel, vram_gib=vram_gib, ctx=ctx, model_bytes=model_bytes, ram_gib=ram_gib, pictures=pictures):
         return GGUF_PROGRAM
     src = "strata" if build in BUILDS else "gguf"
     return PROGRAM_BY_SOURCE_BACKEND.get((src, str(backend or "cuda").lower()), GGUF_PROGRAM)
@@ -1012,7 +1027,7 @@ def vision_ready(build, backend=None, *, env: dict | None = None, components=Non
     if uses_metal_converter(build, backend):
         return bool(STRATA_METAL_READY["vision"])
     if uses_main_converter(build, backend, env=env, components=components):
-        return True
+        return bool(MAIN_ROUTE_PICTURES.get(str(backend or "cuda").strip().lower(), True))          # Intel Arc: the main route has no picture reader (the package holds no strata-vision)
     if sycl_tier(build, backend):
         return bool(STRATA_SYCL_READY["vision"])
     return True if build in GGUF_BUILDS else strata_vision_ready() if build in BUILDS else False
@@ -1960,10 +1975,14 @@ def tier_update(folder, build: str | None) -> dict | None:
     return {"build": build, "name": name, "path": str(p), "from": TIER_V2_NAME, "to": TIER_V3_NAME, "old_bytes": FILES_V2[name][0], "new_bytes": FILES[name][0], "sha256": FILES[name][1]}
 
 
-def tier_update_hint(build: str | None, backend=None, vram_gib=None, ctx=None) -> str | None:
-    """The one plain line for AMD (HIP) when the v3 file would not fit the card but the v2 one does: v3 may run slower on this PC (the main route loses decode there, so it stays on q4-lite).  None otherwise."""
-    if build not in BUILDS or str(backend or "").lower() != "hip" or build not in qwen4_fit.BUILD_BYTES_V2:
+def tier_update_hint(build: str | None, backend=None, vram_gib=None, ctx=None, pictures: bool | None = None) -> str | None:
+    """The one plain line for AMD (HIP) and Intel Arc (SYCL) when the v3 file would not fit the card but the v2 one does AND the route stays on strata-q4-lite: v3 may run slower on this PC (AMD: the main route loses decode
+    there; Intel: the main route has no picture reader, so a tier that reads pictures stays on q4-lite).  None otherwise (an NVIDIA card, a fitting v3, or an Intel tier whose update goes to the main route: pictures off)."""
+    be = str(backend or "").lower()
+    if build not in BUILDS or be not in ("hip", "sycl") or build not in qwen4_fit.BUILD_BYTES_V2:
         return None
+    if be == "sycl" and uses_main_converter(build, be, vram_gib=vram_gib, ctx=ctx, model_bytes=qwen4_fit.BUILD_BYTES[build], pictures=pictures):
+        return None                                           # the v3 file runs on the main route there: faster, not slower
     new_fits = qwen4_fit.fits_card(build, vram_gib, ctx)
     old_fits = qwen4_fit.fits_card(build, vram_gib, ctx, model_bytes=qwen4_fit.BUILD_BYTES_V2[build])
     return TIER_AMD_SLOWER_NOTE if (new_fits is False and old_fits is True) else None

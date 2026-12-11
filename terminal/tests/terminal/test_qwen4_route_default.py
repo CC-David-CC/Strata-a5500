@@ -38,14 +38,37 @@ class RouteRule(unittest.TestCase):
     def main(self, build, backend, vram, ram=64.0, **kw):
         return F.uses_main_converter(build, backend, env={}, vram_gib=vram, ram_gib=ram, **kw)
 
-    def test_a_tier_that_does_not_fit_the_card_runs_on_the_main_route_on_cuda_and_sycl(self):
+    def test_a_tier_that_does_not_fit_the_card_runs_on_the_main_route_on_cuda_and_sycl_with_pictures_off_on_intel(self):
         with declares("strata_on_main"):
             for backend in ("cuda", "sycl"):
-                self.assertTrue(self.main("Compact", backend, 12.0), backend)          # v3 Compact: 14.2 GiB + context
-                self.assertTrue(self.main("Compact", backend, 16.0), backend)          # v3 Compact spills a 16 GB card too
-                self.assertTrue(self.main("Balanced", backend, 24.0), backend)         # v3 Balanced: 23.2 GiB + context
-                self.assertTrue(self.main("Ultra", backend, 24.0), backend)            # Ultra included (the drift is accepted)
-                self.assertTrue(self.main("Ultra", backend, 12.0), backend)
+                self.assertTrue(self.main("Compact", backend, 12.0, pictures=False), backend)          # v3 Compact: 14.2 GiB + context
+                self.assertTrue(self.main("Compact", backend, 16.0, pictures=False), backend)          # v3 Compact spills a 16 GB card too
+                self.assertTrue(self.main("Balanced", backend, 24.0, pictures=False), backend)         # v3 Balanced: 23.2 GiB + context
+                self.assertTrue(self.main("Ultra", backend, 24.0, pictures=False), backend)            # Ultra included (the drift is accepted)
+                self.assertTrue(self.main("Ultra", backend, 12.0, pictures=False), backend)
+
+    def test_intel_with_pictures_on_stays_on_q4_lite_and_nvidia_is_unchanged(self):
+        """The Intel main route has no picture reader (the SYCL package holds no strata-vision): a spilling tier that reads pictures (the default) stays on strata-q4-lite; NVIDIA runs strata-vision beside the main route."""
+        with declares("strata_on_main"):
+            for build, gib in (("Compact", 12.0), ("Compact", 16.0), ("Balanced", 24.0), ("Ultra", 24.0)):
+                self.assertFalse(self.main(build, "sycl", gib), (build, gib))                       # pictures not named: the default is on
+                self.assertFalse(self.main(build, "sycl", gib, pictures=True), (build, gib))
+                self.assertTrue(self.main(build, "sycl", gib, pictures=False), (build, gib))
+                self.assertTrue(self.main(build, "cuda", gib), (build, gib))                       # NVIDIA: unchanged
+                self.assertTrue(self.main(build, "cuda", gib, pictures=True), (build, gib))
+            self.assertTrue(F.uses_main_converter("Compact", "sycl", env=ON, vram_gib=32.0, ram_gib=64.0, pictures=True))          # forced: the switch speaks
+            self.assertFalse(F.vision_ready("Compact", "sycl", env=ON))                             # ... and the Intel main route says it has no picture reader
+            self.assertTrue(F.vision_ready("Compact", "cuda", env=ON))
+            self.assertTrue(F.vision_ready("Compact", "sycl", env=OFF))                             # q4-lite on Intel reads pictures itself
+
+    def test_the_update_hint_reaches_intel_where_v3_spills_and_the_route_stays_q4_lite(self):
+        """The same line as AMD: v2 fit the card, v3 does not, the route stays strata-q4-lite (pictures on)."""
+        with declares("strata_on_main"):
+            self.assertEqual(F.tier_update_hint("Compact", "sycl", 16.0), F.TIER_AMD_SLOWER_NOTE)          # v2 fits 16 GB, v3 does not; pictures on: q4-lite
+            self.assertIsNone(F.tier_update_hint("Compact", "sycl", 16.0, pictures=False))                 # pictures off: the update goes to the main route, faster
+            self.assertIsNone(F.tier_update_hint("Compact", "sycl", 32.0))                                 # v3 fits
+            self.assertIsNone(F.tier_update_hint("Compact", "cuda", 16.0))                                 # NVIDIA: the main route, no hint
+            self.assertEqual(F.tier_update_hint("Compact", "hip", 16.0), F.TIER_AMD_SLOWER_NOTE)
 
     def test_a_tier_that_fits_stays_on_q4_lite(self):
         with declares("strata_on_main"):

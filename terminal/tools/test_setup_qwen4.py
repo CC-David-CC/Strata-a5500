@@ -347,8 +347,11 @@ class Install(unittest.TestCase):
                 stack.enter_context(mock.patch.dict(os.environ, {}))
                 os.environ.pop("STRATA_QWEN4_ON_MAIN", None)
                 return stack
-            rc, w, says, fetched, root = self.run_install(model="Compact", ple="q4", backend="sycl", arch="", vram_gb=gib, ram=64, extra_patches=engine, around=around)
+            rc, w, says, fetched, root = self.run_install(model="Compact", ple="q4", backend="sycl", arch="", vram_gb=gib, ram=64, extra_patches=engine, around=around, vision="no")          # Read pictures off: the Intel main route has no picture reader
             self.assertEqual(calls == ["main"], main, (gib, calls, rc))
+            calls.clear()
+            rc, w, says, fetched, root = self.run_install(model="Compact", ple="q4", backend="sycl", arch="", vram_gb=gib, ram=64, extra_patches=engine, around=around)          # Read pictures on (the default): q4-lite on every card
+            self.assertEqual(calls, [], (gib, calls, rc))
 
     @mock.patch.dict(qwen4_family.STRATA_BUILD_FLAG_READY, STRATA_READY)
     def test_a_tier_that_is_on_the_disk_never_fetches_the_draft_layer_with_drafting_auto(self):
