@@ -77,9 +77,35 @@ def qwen4_on_main_forced(env: dict | None = None) -> bool | None:
     return None
 
 
+_ARC_VRAM: dict = {}
+
+
+def arc_vram_gib() -> float | None:
+    """The video memory (GiB) of the Intel Arc card Qwen4 runs on, for the route rule: the largest usable discrete Arc card of this PC (intel_app.arc_cards: Linux from the kernel's device list, Windows from the display
+    adapters); asked once per 30 s; None when none is found or the probe fails."""
+    import time
+    now = time.monotonic()
+    hit = _ARC_VRAM.get("v")
+    if hit is not None and now - hit[0] < 30.0:
+        return hit[1]
+    value = None
+    try:
+        from strata_control import intel_app
+        sizes = [float(c.get("vram_gb") or 0.0) for c in intel_app.arc_cards() if c.get("usable", True)]
+        value = max(sizes) if sizes and max(sizes) > 0 else None
+    except Exception:                                        # noqa: BLE001 - not judged
+        value = None
+    _ARC_VRAM["v"] = (now, value)
+    return value
+
+
 def route_vram_gib(backend=None, device=None) -> float | None:
-    """The video memory (GiB) of the card a start uses, for the route rule: NVIDIA by nvidia-smi (card_vram_gib); None for any other backend (the caller that knows the card passes it) or when it cannot be read."""
-    if str(backend or "cuda").strip().lower() != "cuda":
+    """The video memory (GiB) of the card a start uses, for the route rule: NVIDIA by nvidia-smi (card_vram_gib), Intel Arc by its own card list (arc_vram_gib; the install passes the card it chose, every caller that does
+    not - the update, Load, the app's and the TUI's previews - reads it here); None for any other backend or when it cannot be read."""
+    be = str(backend or "cuda").strip().lower()
+    if be == "sycl":
+        return arc_vram_gib()
+    if be != "cuda":
         return None
     return card_vram_gib(device)
 
@@ -166,7 +192,7 @@ def package_has_program(program: str, backend=None, components=None) -> bool:
     if program != GGUF_PROGRAM and engine_has_program(components, program) is True:       # an installed engine that holds it: offered whatever the table says (a SYCL strata-q4-lite shows its tiers by itself)
         if str(backend or "").lower() != "sycl" or (sycl_tiers_platform() and engine_declares(ENGINE_CAPABILITY_FLAGS["sycl_tiers"], components)):
             return True
-    if program != GGUF_PROGRAM and str(backend or "").lower() == "sycl" and sycl_tiers_platform() and not _q4lite_installed(components) and engine_declares(ENGINE_CAPABILITY_FLAGS["sycl_tiers"], components):
+    if program != GGUF_PROGRAM and str(backend or "").lower() == "sycl" and sycl_tiers_platform() and installed_engine_version(components) is None and engine_declares(ENGINE_CAPABILITY_FLAGS["sycl_tiers"], components):
         return True                                           # a PC with no Qwen4 engine yet: the SYCL package the feed offers it declares strata_tiers, so the tiers are listed and choosing one installs that engine
     return program in PACKAGE_PROGRAMS.get(str(backend or "cuda").lower(), (GGUF_PROGRAM,))        # an old engine without it keeps the tiers listed: the Models page says "needs a newer engine" and updates
 
@@ -464,15 +490,6 @@ def app_too_old(feature: str, environ=None) -> str | None:
         if ec._version_key(given) >= ec._version_key(APP_FEATURE_MIN[feature]):
             return None
     return given
-
-
-def _q4lite_installed(components=None) -> bool:
-    """Is any q4_lite component installed?  (False also when that cannot be read: nothing to judge by.)"""
-    try:
-        from strata_control import shape_engine
-        return bool(shape_engine.installed(SHAPE, components))
-    except Exception:                                        # noqa: BLE001
-        return False
 
 
 def installed_engine_version(components=None) -> str | None:

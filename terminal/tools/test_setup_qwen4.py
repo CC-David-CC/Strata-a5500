@@ -332,6 +332,24 @@ class Install(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(calls, ["engine_step", "main_installed_engine=True"], calls)          # one engine step, before the route was chosen: the main route
 
+    def test_the_intel_card_reaches_the_route_rule_through_the_install(self):
+        """The card of an Intel Arc PC (12 GB B580, 16 GB A770, 32 GB B70) is what the install hands to the route rule, as the NVIDIA card is: Compact v3 picks the main route, the main route, q4-lite."""
+        from types import SimpleNamespace
+        for gib, main in ((12.0, True), (16.0, True), (32.0, False)):
+            calls = []
+
+            def engine(eng, gpu, calls=calls):
+                return {"install_qwen4_main": lambda *x, **y: (calls.append("main"), 0)[1]}
+
+            def around():
+                stack = contextlib.ExitStack()
+                stack.enter_context(mock.patch("strata_control.shape_engine.installed", return_value=[SimpleNamespace(version="0.1.79", exe=Path("/eng/strata"), raw={"features": ["strata_on_main", "strata_tiers"]})]))
+                stack.enter_context(mock.patch.dict(os.environ, {}))
+                os.environ.pop("STRATA_QWEN4_ON_MAIN", None)
+                return stack
+            rc, w, says, fetched, root = self.run_install(model="Compact", ple="q4", backend="sycl", arch="", vram_gb=gib, ram=64, extra_patches=engine, around=around)
+            self.assertEqual(calls == ["main"], main, (gib, calls, rc))
+
     @mock.patch.dict(qwen4_family.STRATA_BUILD_FLAG_READY, STRATA_READY)
     def test_a_tier_that_is_on_the_disk_never_fetches_the_draft_layer_with_drafting_auto(self):
         seed = (qwen4_family.build_file("Balanced"), qwen4_family.ple_file("Q4"))

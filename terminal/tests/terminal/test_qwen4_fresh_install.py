@@ -21,6 +21,7 @@ from serve import qwen4_kind as K  # noqa: E402
 from strata_control import feed as feedmod  # noqa: E402
 from strata_control import qwen4_family as F  # noqa: E402
 
+_REAL_ROUTE_VRAM = F.route_vram_gib          # the conftest replaces it by "no card" for every test; the Intel tests want the real one
 COMP = "C:/m/models/qwen4-35b-a3b"
 VISION = COMP + "/Qwen4-35B-A3B-Vision.strata"
 Q4L_CFG = {"exe": "component:strata-q4-lite/strata-q4-lite", "model_name": "qwen4-35b-a3b-compact", "backend": "cuda",
@@ -96,6 +97,42 @@ def entry(**kw):
 
 def parsed(item):
     return feedmod._shape_engine_package(item, [])
+
+
+class IntelCardReachesTheRule(unittest.TestCase):
+    """The callers that do not hold the card themselves (the tier update, a Load, the app's and the TUI's previews, a forced start) read it where the rule reads NVIDIA's: route_vram_gib, which knew only the
+    NVIDIA card, so a 12 GB B580 or a 16 GB A770 was "not judged" and never got the main route."""
+
+    def setUp(self):
+        patch = mock.patch.object(F, "route_vram_gib", _REAL_ROUTE_VRAM)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def cards(self, gib):
+        return mock.patch("strata_control.intel_app.arc_cards", return_value=[{"vendor": "intel", "name": "Intel Arc", "vram_gb": gib, "usable": True, "index": 0}])
+
+    def test_compact_v3_picks_main_main_then_q4_lite_on_a_12_16_and_32_gb_arc_card(self):
+        import os
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        for gib, main in ((12.0, True), (16.0, True), (32.0, False)):
+            F._ARC_VRAM.clear()
+            with declares("strata_on_main", "strata_tiers"), self.cards(gib):
+                self.assertEqual(F.route_vram_gib("sycl"), gib)
+                self.assertEqual(F.uses_main_converter("Compact", "sycl", env={}, ram_gib=64.0), main, gib)          # no vram_gib passed: the card is read
+                self.assertEqual(F.program_for("Compact", "sycl", env={}, ram_gib=64.0) == F.GGUF_PROGRAM, main, gib)
+        F._ARC_VRAM.clear()
+
+    def test_balanced_v3_is_main_on_a_24_gb_arc_card_and_no_card_is_not_judged(self):
+        import os
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        F._ARC_VRAM.clear()
+        with declares("strata_on_main"), self.cards(24.0):
+            self.assertTrue(F.uses_main_converter("Balanced", "sycl", env={}, ram_gib=64.0))
+        F._ARC_VRAM.clear()
+        with declares("strata_on_main"), mock.patch("strata_control.intel_app.arc_cards", return_value=[]):
+            self.assertIsNone(F.route_vram_gib("sycl"))
+            self.assertFalse(F.uses_main_converter("Compact", "sycl", env={}, ram_gib=64.0))
+        F._ARC_VRAM.clear()
 
 
 class PlannedEngine(unittest.TestCase):
