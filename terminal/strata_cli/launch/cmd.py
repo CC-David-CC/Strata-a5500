@@ -1065,8 +1065,9 @@ def run_launch(a: argparse.Namespace) -> int:
                     backend_note = (f"The engine for {made} cards is used, now and next time. "
                                     "`strata launch --backend auto` goes back to the PC's own choice.")
         try:
-            from strata_control import feed_models
-            feed_models.keep_feed()                       # a PC with no Qwen4 engine yet lists the builds the feed's engine for it runs (the Intel tiers): read once, kept like the app's update check keeps it
+            from strata_control import feed_models, intel_app
+            if intel_app.engine_is_intel():              # only an Intel PC needs it: the SYCL tier list is the one decision that waits for the feed's engine (the other backends use the release's own default)
+                feed_models.keep_feed()                   # read once, kept like the app's update check keeps it
         except Exception:                                 # noqa: BLE001 - the list works without it
             pass
         try:
