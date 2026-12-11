@@ -12515,7 +12515,7 @@ def install_qwen4_gguf(a, family, fam, gpu, hip, amd, cuda_tk, port, adopted, *,
     step(4, "the Qwen4-35B-A3B engine")
     SHAPE_ENGINE.clear()
     SHAPE_ENGINE["shape"], SHAPE_ENGINE["title"] = qwen4_family.SHAPE, fam["title"]
-    llama, eng, meta, lib_dirs, gpu, _vision = engine_step(a, gpu, hip, amd, cuda_tk, "none")
+    llama, eng, meta, lib_dirs, gpu, _vision = qwen4_engine_result(a, gpu, hip, amd, cuda_tk)
     if meta.get("component") != "missing":
         ok(f"engine: {Path(eng) / qwen4_family.EXE}")
 
@@ -12681,6 +12681,28 @@ def qwen4_engine_args(model, ple, loop, vision, ctx, kv=None, backend=None) -> l
     """The engine arguments of a Qwen4-35B-A3B start: the files and the context, from qwen4_family.engine_args (the ONE table of flags).  The MTP sidecar is NOT in them: it is kept in the run config's
     `qwen4_mtp` (Control reads an `--mtp <folder>` as Flash-Next's draft layer) and turned into the engine's flags at the start."""
     return qwen4_family.engine_args(model, ple=ple, loop=loop, vision=vision, ctx=ctx, kv=kv, backend=backend)
+
+
+def qwen4_engine_first(a, fam, gpu, hip, amd, cuda_tk, backend: str):
+    """THE ENGINE FIRST: the Qwen4 engine (component strata-q4-lite) is installed at the START of the install, before any decision that depends on what it declares: the route (strata_on_main), pictures and the draft
+    layer (vision_ready / mtp_ready read the route), the tiers an Intel Arc PC is offered (strata_tiers).  Deciding before the engine is on the disk read a manifest that was not there yet: a fresh install ran its first
+    start on strata-q4-lite where the rule says the main route, and lost its pictures (rel0230 pass: FAIL 1 / 3).  The result is kept on `a` for the steps that follow (qwen4_engine_result), so nothing runs twice.
+    Returns the engine step's tuple, or None where the engine is not this flow's to install (a Mac converts on `strata` in install_qwen4_metal; `--build` compiles at its own step)."""
+    if backend == "metal" or (getattr(a, "build", False) and not CONTROL):
+        return None
+    SHAPE_ENGINE.clear()
+    SHAPE_ENGINE["shape"], SHAPE_ENGINE["title"] = qwen4_family.SHAPE, fam["title"]
+    say()
+    say("  The engine first: pictures, the draft layer and the route depend on what it declares.")
+    res = engine_step(a, gpu, hip, amd, cuda_tk, "none")
+    a._qwen4_engine_first = res
+    return res
+
+
+def qwen4_engine_result(a, gpu, hip, amd, cuda_tk):
+    """The engine step of a Qwen4 install: what qwen4_engine_first already did, else the step itself (a Mac, `--build`, a caller that did not run the first one)."""
+    res = getattr(a, "_qwen4_engine_first", None)
+    return res if res is not None else engine_step(a, gpu, hip, amd, cuda_tk, "none")
 
 
 def qwen4_pick_engine(a, gpu, hip, backend: str) -> None:
@@ -13205,7 +13227,7 @@ def install_qwen4_main(a, family, fam, gpu, hip, amd, cuda_tk, port, adopted, *,
     step(4, "the Qwen4-35B-A3B engine")
     SHAPE_ENGINE.clear()
     SHAPE_ENGINE["shape"], SHAPE_ENGINE["title"] = qwen4_family.SHAPE, fam["title"]
-    llama, eng, meta, lib_dirs, gpu, _vision = engine_step(a, gpu, hip, amd, cuda_tk, "none")
+    llama, eng, meta, lib_dirs, gpu, _vision = qwen4_engine_result(a, gpu, hip, amd, cuda_tk)
     if meta.get("component") != "missing":
         ok(f"engine: {Path(eng) / qwen4_family.EXE}")
 
@@ -13307,6 +13329,9 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
     say(f"  Its license: {fam['license']}")
     backend = qwen4_backend(a, hip)
     qwen4_pick_engine(a, gpu, hip, backend)
+    first = qwen4_engine_first(a, fam, gpu, hip, amd, cuda_tk, backend)
+    if first is not None:
+        gpu = first[4]
     vram_gib, ram_gib, unified = hy4_pc(gpu, ram)
     vision = qwen4_vision_wanted(a)
     mtp_mode = qwen4_mtp_mode(a)
@@ -13425,7 +13450,7 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
     SHAPE_ENGINE.clear()
     SHAPE_ENGINE["shape"], SHAPE_ENGINE["title"] = qwen4_family.SHAPE, fam["title"]
     SHAPE_ENGINE["program"] = qwen4_family.STRATA_PROGRAM          # a .strata build runs on the standalone host in the same component folder: "component:strata-q4-lite/strata-q4-lite"
-    llama, eng, meta, lib_dirs, gpu, _vision = engine_step(a, gpu, hip, amd, cuda_tk, "none")
+    llama, eng, meta, lib_dirs, gpu, _vision = qwen4_engine_result(a, gpu, hip, amd, cuda_tk)
     engine_program = None
     if meta.get("component") == "missing":
         pass                                           # no engine yet: the files download now, the engine is looked up when the model loads (set up again to finish the tokenizer)

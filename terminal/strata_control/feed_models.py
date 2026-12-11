@@ -63,7 +63,7 @@ def remember(feed: feedmod.Feed, root: str | os.PathLike | None = None) -> None:
     when there is no cache and no models, nothing is written. Never raises: a read-only folder just means no offline list."""
     try:
         path = cache_file(root)
-        if not feed.models:
+        if not feed.models and not any(p.shape == "q4_lite" for p in feed.shape_engines):          # the q4_lite engines are kept too: a PC that has no Qwen4 engine yet judges the one it will install (shape_engine.planned_package)
             if path.is_file():
                 path.unlink()
             return
@@ -82,6 +82,16 @@ def remember(feed: feedmod.Feed, root: str | os.PathLike | None = None) -> None:
                 os.unlink(temp)
     except OSError as exc:
         _log.warning("the model list of the update feed could not be kept for offline use: %s", exc)
+
+
+def cached_feed(root=None) -> feedmod.Feed | None:
+    """The last verified feed this PC kept (updater.open_feed writes it on every read of the feed), its signature checked again; None when there is none or it does not verify.  Local reads only, never the network."""
+    from strata_control import signing
+    try:
+        trusted = signing.load_trusted_keys()
+    except Exception:                                    # noqa: BLE001
+        return None
+    return _read_cache(root, trusted) if trusted else None
 
 
 def _read_cache(root, trusted: dict) -> feedmod.Feed | None:

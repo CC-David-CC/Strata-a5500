@@ -70,8 +70,10 @@ class RouteRule(unittest.TestCase):
         for words in ((), ("strata_tiers",), ("something_else",)):
             with declares(*words):
                 self.assertFalse(self.main("Compact", "cuda", 12.0), words)
-        with mock.patch("strata_control.shape_engine.installed", return_value=[]):
-            self.assertFalse(self.main("Compact", "cuda", 12.0))
+        with mock.patch("strata_control.shape_engine.installed", return_value=[]), mock.patch("strata_control.shape_engine.planned_package", return_value=None),                 mock.patch("strata_control.feed_models.cached_feed", return_value=None):
+            self.assertTrue(self.main("Compact", "cuda", 12.0))                       # no engine yet and no feed kept: the engine of this Control's generation declares it (test_qwen4_fresh_install)
+        with mock.patch("strata_control.shape_engine.installed", return_value=[]), mock.patch("strata_control.shape_engine.planned_package", return_value=None),                 mock.patch("strata_control.feed_models.cached_feed", return_value=object()):
+            self.assertFalse(self.main("Compact", "cuda", 12.0))                      # a kept feed that has no engine for this PC: nothing is planned
 
     def test_an_unknown_card_is_not_judged(self):
         with declares("strata_on_main"):

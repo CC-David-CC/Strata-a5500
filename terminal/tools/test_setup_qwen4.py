@@ -31,6 +31,13 @@ from strata_control import qwen4_family, qwen4_fit  # noqa: E402
 ALL_READY = {k: True for k in qwen4_family.LOOP_READY}          # the table with every (source, backend) supported: the behaviour of Loop on
 STRATA_READY = {k: True for k in qwen4_family.STRATA_BUILD_FLAG_READY}          # the strata-q4-lite flag table with every flag ready
 
+def setUpModule():
+    """The route default reads the card of the PC the tests run on (and, with no engine installed, the engine this Control installs): these tests are about the standalone host, so the switch says it; the route has its own tests."""
+    patch = mock.patch.dict(os.environ, {"STRATA_QWEN4_ON_MAIN": "0"})
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 BLOB = b"STRATA\x00\x01" + b"q4" * 40
 TINY = {n: (len(BLOB), hashlib.sha256(BLOB).hexdigest()) for n in qwen4_family.FILES}       # every file a few bytes: the real ones are 11 to 28 GB
 
@@ -260,6 +267,8 @@ class Install(unittest.TestCase):
             ram = kw.pop("ram", 64)
             vram = kw.pop("vram_gb", 24.0)
             seed = kw.pop("seed", ())                                  # files of the model already on the disk (a Load / Prepare of an existing model, not a fresh download)
+            extra_patches = kw.pop("extra_patches", None)              # a function (engine folder, gpu) -> more names of setup to replace
+            around = kw.pop("around", None)                            # a context manager around the call (what the installed engine declares, ...)
             unified = backend == "metal"
             written, says, fetched = {}, [], []
             gpu = {"index": 0, "name": "Test card", "vram_gb": vram, "count": 1, "arch": arch}
@@ -285,9 +294,43 @@ class Install(unittest.TestCase):
                            engine_exe=lambda e: "component:strata-q4-lite", run_tag=lambda a, family, fam, model: fam["tag"] + model.lower(),
                            qwen4_tokenizer_dir=lambda *x, **y: tok, qwen4_fetch=fake_fetch, qwen4_backend=lambda *x, **y: backend,
                            hy4_pc=(lambda g, r: (None, float(r), True)) if unified else (lambda g, r: (g.get("vram_gb"), float(r), False)), explicit_args=lambda a: [])
-            with mock.patch.multiple(setup, **patches):
+            if extra_patches:
+                patches.update(extra_patches(eng, gpu))
+            with mock.patch.dict(os.environ, {"STRATA_QWEN4_ON_MAIN": "0"}), mock.patch.multiple(setup, **patches), (around() if around else contextlib.nullcontext()):          # the route default reads this PC's card: these tests are about the standalone install (the route has its own)
                 rc = setup.install_qwen4(a, "qwen4-35b-a3b", gpu, backend == "hip", [], None, False, 8080, ram, None)
             return rc, written, says, fetched, root
+
+    def test_a_fresh_install_installs_the_engine_before_it_chooses_the_route(self):
+        """rel0230 pass FAIL 1: the route was chosen before step 4 installed the q4_lite engine, so engine_declares said no and a 12 GB card started on strata-q4-lite.  The engine goes in FIRST (once), then the rule
+        reads its manifest: the main route."""
+        from types import SimpleNamespace
+        state, calls = {"engine": False}, []
+
+        def engine(eng, gpu):
+            def step(*x, **y):
+                calls.append("engine_step")
+                state["engine"] = True
+                return (None, eng, {"version": "9"}, [], gpu, "none")
+
+            def main(*x, **y):
+                calls.append("main_installed_engine=%s" % state["engine"])
+                return 0
+            return {"engine_step": step, "install_qwen4_main": main}
+
+        def installed(shape, components=None):
+            return [SimpleNamespace(version="0.1.79", exe=Path("/eng/strata"), raw={"features": ["strata_on_main"]})] if state["engine"] else []
+
+        def around():
+            stack = contextlib.ExitStack()
+            stack.enter_context(mock.patch("strata_control.shape_engine.installed", side_effect=installed))
+            stack.enter_context(mock.patch("strata_control.shape_engine.planned_package", return_value=None))
+            stack.enter_context(mock.patch("strata_control.feed_models.cached_feed", return_value=object()))          # a kept feed that offers this PC nothing: the engine on the disk is the only word
+            stack.enter_context(mock.patch.dict(os.environ, {}))
+            os.environ.pop("STRATA_QWEN4_ON_MAIN", None)
+            return stack
+        rc, w, says, fetched, root = self.run_install(model="Compact", ple="q4", vram_gb=12.0, ram=64, extra_patches=engine, around=around)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, ["engine_step", "main_installed_engine=True"], calls)          # one engine step, before the route was chosen: the main route
 
     @mock.patch.dict(qwen4_family.STRATA_BUILD_FLAG_READY, STRATA_READY)
     def test_a_tier_that_is_on_the_disk_never_fetches_the_draft_layer_with_drafting_auto(self):

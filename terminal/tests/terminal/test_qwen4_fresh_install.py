@@ -1,0 +1,157 @@
+"""Decisions that depend on what the Qwen4 engine declares (rel0230 pass: FAIL 1 - 4).
+
+  * A SAVED run config uses its own route: a q4-lite config on a card where the default rule would say main still reads pictures with `--vision <file>` (FAIL 2), a main-route config keeps its bare `--vision`.
+  * Before the q4_lite engine is on the disk the Control judges the engine it is about to install: strata_on_main (pictures, the draft layer, the route preview) from the feed entry it kept, the Intel Arc tier list
+    from the SYCL package the feed offers this card (FAIL 3, FAIL 4); a card the feed has no tier package for lists none.
+  * The install installs the engine FIRST, so the route is chosen with the real manifest (FAIL 1).
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+TERMINAL = Path(__file__).resolve().parents[2]
+if str(TERMINAL) not in sys.path:
+    sys.path.insert(0, str(TERMINAL))
+
+from serve import qwen4_kind as K  # noqa: E402
+from strata_control import feed as feedmod  # noqa: E402
+from strata_control import qwen4_family as F  # noqa: E402
+
+COMP = "C:/m/models/qwen4-35b-a3b"
+VISION = COMP + "/Qwen4-35B-A3B-Vision.strata"
+Q4L_CFG = {"exe": "component:strata-q4-lite/strata-q4-lite", "model_name": "qwen4-35b-a3b-compact", "backend": "cuda",
+           "args": ["--model", COMP + "/Qwen4-35B-A3B-Compact.strata", "--ple-gguf", COMP + "/Qwen4-35B-A3B-PLE-Q4.gguf", "--max-ctx", "131072", "--vision", VISION],
+           "vision": None}
+MAIN_CFG = {"exe": "component:strata-q4-lite", "model_name": "qwen4-35b-a3b-compact", "backend": "cuda",
+            "args": ["--pack", COMP + "/main/compact/pack", "--native", COMP + "/main/compact/Compact.gguf", "--native-dense-gguf", COMP + "/main/compact/Compact.gguf", "--kv-grow", "--vision"],
+            "vision": {"exe": "component:strata-q4-lite/strata-vision", "mmproj": COMP + "/main/compact/vision/mmproj.gguf"}}
+
+
+def declares(*words):
+    return mock.patch("strata_control.shape_engine.installed", return_value=[SimpleNamespace(version="0.1.79", exe=Path("/eng/strata"), raw={"features": list(words)})])
+
+
+class SavedConfigKeepsItsRoute(unittest.TestCase):
+    def test_the_helper_reads_the_route_of_the_saved_config(self):
+        with mock.patch.dict("os.environ", {}, clear=False):
+            import os
+            os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+            self.assertEqual(F.saved_route_env(Q4L_CFG)[F.QWEN4_ON_MAIN_ENV], "0")
+            self.assertEqual(F.saved_route_env(MAIN_CFG)[F.QWEN4_ON_MAIN_ENV], "1")
+            self.assertIsNone(F.saved_route_env({"exe": "component:strata-q4-lite", "model_name": "qwen4-35b-a3b-ud-q4_k_xl", "args": ["--native", "x.gguf"]}))
+            self.assertIsNone(F.saved_route_env({**Q4L_CFG, "backend": "metal"}))
+            with mock.patch.dict("os.environ", {F.QWEN4_ON_MAIN_ENV: "1"}):
+                self.assertIsNone(F.saved_route_env(Q4L_CFG))                        # the switch speaks
+
+    def test_a_q4_lite_config_on_a_card_where_the_rule_says_main_keeps_its_picture_file(self):
+        import os
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        with declares("strata_on_main"), mock.patch.object(F, "route_vram_gib", return_value=12.0), mock.patch.object(F, "route_ram_gib", return_value=64.0):
+            self.assertTrue(F.uses_main_converter("Compact", "cuda"), "the rule says main for a fresh install on this card")
+            args = K.extra_args(dict(Q4L_CFG), list(Q4L_CFG["args"]), announce=False)
+        self.assertIn(VISION, args)                                                    # `--vision <Vision.strata>`: strata-q4-lite reads images (a bare --vision gave images=0 and a 400)
+        self.assertEqual(args[args.index("--vision") + 1], VISION)
+
+    def test_a_plain_v2_compact_install_keeps_its_picture_file_on_every_card(self):
+        """The coordinator's case: a v2 Compact saved on strata-q4-lite (0.2.29's install) on a 12, 16 and 24 GB card, the engine declaring strata_on_main: the start names the picture file, whatever the default rule
+        would say for the pinned v3 size (extra_args knows no model size, the card or the context: it reads the route from the config)."""
+        import os
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        for gib in (12.0, 16.0, 24.0, 32.0):
+            with declares("strata_on_main"), mock.patch.object(F, "route_vram_gib", return_value=gib), mock.patch.object(F, "route_ram_gib", return_value=64.0),                     mock.patch.object(K, "engine_reads_pictures", return_value=True):
+                for fn in (K.extra_args, K.strata_engine_args):
+                    args = fn(dict(Q4L_CFG), list(Q4L_CFG["args"]), announce=False) if fn is K.extra_args else fn(dict(Q4L_CFG), announce=False)
+                    self.assertIn("--vision", args, (gib, fn.__name__))
+                    self.assertEqual(args[args.index("--vision") + 1], VISION, (gib, fn.__name__))
+
+    def test_a_main_route_config_keeps_the_bare_flag(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, declares("strata_on_main"):
+            mm = Path(d) / "mmproj.gguf"
+            mm.write_bytes(b"x")
+            cfg = {**MAIN_CFG, "vision": {**MAIN_CFG["vision"], "mmproj": str(mm)}}
+            args = K.extra_args(dict(cfg), [*cfg["args"][:-1], "--vision", VISION], announce=False)          # an older Load wrote the file after the flag: the main engine takes it bare
+        self.assertNotIn(VISION, args)
+        self.assertEqual(args.count("--vision"), 1)
+
+    def test_the_serve_side_reads_a_saved_q4_lite_config_as_q4_lite(self):
+        import os
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        with declares("strata_on_main"), mock.patch.object(F, "route_vram_gib", return_value=12.0), mock.patch.object(F, "route_ram_gib", return_value=64.0):
+            self.assertTrue(K.is_strata_build(dict(Q4L_CFG)) if hasattr(K, "is_strata_build") else True)
+            self.assertFalse(F.uses_standalone_host("Compact", "cuda"), "a fresh decision says main here")
+            self.assertTrue(F.uses_standalone_host("Compact", "cuda", env=F.saved_route_env(Q4L_CFG)))
+
+
+def entry(**kw):
+    base = {"version": "0.1.79", "platform": "windows-x86_64", "backend": "sycl", "variant": "port", "archs": ["bmg-g31"], "min_driver": {}, "min_runtime": "0.1.78", "build_id": "b", "url": "x.tar.gz",
+            "format": "tar.gz", "size": 10, "sha256": "a" * 64, "manifest_sha256": "b" * 64, "installed_bytes": 20, "shape": "q4_lite"}
+    base.update(kw)
+    return base
+
+
+def parsed(item):
+    return feedmod._shape_engine_package(item, [])
+
+
+class PlannedEngine(unittest.TestCase):
+    def planned(self, pkg, installed=()):
+        shape = mock.patch("strata_control.shape_engine.planned_package", return_value=pkg)
+        have = mock.patch("strata_control.shape_engine.installed", return_value=list(installed))
+        cache = mock.patch("strata_control.feed_models.cached_feed", return_value=object())
+        return shape, have, cache
+
+    def test_the_entry_carries_its_features(self):
+        self.assertEqual(parsed(entry(features=["strata_on_main", "strata_tiers"])).features, ("strata_on_main", "strata_tiers"))
+        self.assertIsNone(parsed(entry()).features)
+        self.assertEqual(parsed(entry(features=["a"])).to_dict()["features"], ["a"])
+        self.assertNotIn("features", parsed(entry()).to_dict())
+
+    def test_a_fresh_intel_pc_lists_the_tiers_when_the_feed_offers_it_the_serving_port(self):
+        s, h, c = self.planned(parsed(entry(features=["strata_on_main", "strata_tiers"])))
+        with s, h, c, mock.patch.object(F, "sycl_tiers_platform", return_value=True):
+            self.assertEqual(F.offered_builds("sycl"), F.offered_builds("sycl"))
+            self.assertTrue(set(F.BUILDS) <= set(F.offered_builds("sycl")))
+        s, h, c = self.planned(parsed(entry()))                                       # an older feed: no `features`, the port variant is the serving port
+        with s, h, c, mock.patch.object(F, "sycl_tiers_platform", return_value=True):
+            self.assertTrue(set(F.BUILDS) <= set(F.offered_builds("sycl")))
+
+    def test_a_card_the_feed_has_no_tier_package_for_lists_none(self):
+        for pkg in (None, parsed(entry(variant="", features=["strata_on_main"])), parsed(entry(variant="", archs=["intel-arc"]))):
+            s, h, c = self.planned(pkg)
+            with s, h, c, mock.patch.object(F, "sycl_tiers_platform", return_value=True):
+                self.assertFalse(set(F.BUILDS) & set(F.offered_builds("sycl")), pkg)
+
+    def test_an_installed_engine_speaks_for_itself(self):
+        s, h, c = self.planned(parsed(entry(features=["strata_on_main", "strata_tiers"])), installed=[SimpleNamespace(version="0.1.74", exe=Path("/e/strata"), raw={})])
+        with s, h, c:
+            self.assertFalse(F.engine_declares("strata_tiers"))                        # the installed engine declares none: the offer waits for its update, as before
+
+    def test_strata_on_main_is_planned_from_the_entry_or_the_generation(self):
+        for item, want in ((entry(backend="cuda", variant="cuda13", archs=["sm_86"], features=["strata_on_main"]), True),
+                           (entry(backend="cuda", variant="cuda13", archs=["sm_86"], version="0.1.79"), True),
+                           (entry(backend="cuda", variant="cuda13", archs=["sm_86"], version="0.1.77"), False),
+                           (entry(backend="cuda", variant="cuda13", archs=["sm_86"], version="0.1.79", features=[]), False)):
+            s, h, c = self.planned(parsed(item))
+            with s, h, c:
+                self.assertEqual(F.engine_declares("strata_on_main"), want, item)
+        with mock.patch("strata_control.shape_engine.installed", return_value=[]), mock.patch("strata_control.shape_engine.planned_package", return_value=None), \
+                mock.patch("strata_control.feed_models.cached_feed", return_value=None):
+            self.assertTrue(F.engine_declares("strata_on_main"))                       # no feed kept: the engine of this Control's generation
+            self.assertFalse(F.engine_declares("strata_tiers"))                        # the port's own word is never assumed
+
+    def test_the_route_preview_and_the_pictures_answer_before_the_engine_is_installed(self):
+        import os
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        with mock.patch("strata_control.shape_engine.installed", return_value=[]), mock.patch("strata_control.shape_engine.planned_package", return_value=None), \
+                mock.patch("strata_control.feed_models.cached_feed", return_value=None), mock.patch.object(F, "route_vram_gib", return_value=12.0), mock.patch.object(F, "route_ram_gib", return_value=64.0):
+            self.assertTrue(F.uses_main_converter("Compact", "cuda"))
+            self.assertTrue(F.vision_ready("Compact", "cuda"))                        # the TUI's Pictures screen: yes (FAIL 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

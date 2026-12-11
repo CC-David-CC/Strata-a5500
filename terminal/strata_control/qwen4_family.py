@@ -166,6 +166,8 @@ def package_has_program(program: str, backend=None, components=None) -> bool:
     if program != GGUF_PROGRAM and engine_has_program(components, program) is True:       # an installed engine that holds it: offered whatever the table says (a SYCL strata-q4-lite shows its tiers by itself)
         if str(backend or "").lower() != "sycl" or (sycl_tiers_platform() and engine_declares(ENGINE_CAPABILITY_FLAGS["sycl_tiers"], components)):
             return True
+    if program != GGUF_PROGRAM and str(backend or "").lower() == "sycl" and sycl_tiers_platform() and not _q4lite_installed(components) and engine_declares(ENGINE_CAPABILITY_FLAGS["sycl_tiers"], components):
+        return True                                           # a PC with no Qwen4 engine yet: the SYCL package the feed offers it declares strata_tiers, so the tiers are listed and choosing one installs that engine
     return program in PACKAGE_PROGRAMS.get(str(backend or "cuda").lower(), (GGUF_PROGRAM,))        # an old engine without it keeps the tiers listed: the Models page says "needs a newer engine" and updates
 
 
@@ -398,13 +400,43 @@ ENGINE_FEATURE_MIN = {"parallel": "0.1.75", "ram_reserve": "0.1.75", "context_1m
 ENGINE_CAPABILITY_FLAGS = {"sycl_tiers": "strata_tiers", "strata_on_main": "strata_on_main"}
 
 
+#: WHAT THE ENGINE OF THIS CONTROL DECLARES, for a decision taken BEFORE that engine is on the disk (a fresh install: the Pictures screen, the model list, the route preview; the install itself installs the engine first and then
+#: reads the real manifest).  package_engine.py writes `strata_on_main` into every q4_lite package of this generation (cuda / hip / sycl); `strata_tiers` is the SYCL port's own word (only a port that serves) and is NEVER assumed.
+#: Used only while no q4_lite engine is installed; an installed engine always speaks for itself.
+PLANNED_ENGINE_FEATURES = ("strata_on_main",)
+#: the first q4_lite engine version that declares strata_on_main (the Control that has the route default ships engines of this generation); an older feed entry that carries no `features` is judged by it
+PLANNED_MAIN_ENGINE_MIN = "0.1.79"
+
+
+def planned_features(components=None) -> set:
+    """The capability words of the q4_lite engine this PC is about to install: the `features` of the entry the last verified feed (kept locally) offers for this PC; an entry that carries none (an older feed): the SYCL
+    `port` variant is the serving port (strata_tiers + strata_on_main), another entry of PLANNED_MAIN_ENGINE_MIN or newer declares strata_on_main; an older entry declares nothing.  No kept feed: PLANNED_ENGINE_FEATURES (the
+    engine of this Control's generation).  A kept feed with no engine for this PC: nothing (so an Intel card the feed has no tier package for lists none).  Never raises."""
+    try:
+        from strata_control import shape_engine
+        pkg = shape_engine.planned_package(SHAPE, components)
+        if pkg is None:
+            from strata_control import feed_models
+            return set() if feed_models.cached_feed(components) is not None else set(PLANNED_ENGINE_FEATURES)
+        if pkg.features is not None:
+            return set(pkg.features)
+        if pkg.backend == "sycl" and str(pkg.variant or "").lower() == "port":
+            return {"strata_tiers", "strata_on_main"}
+        from strata_control import engine_component as ec
+        return {"strata_on_main"} if ec._version_key(str(pkg.version)) >= ec._version_key(PLANNED_MAIN_ENGINE_MIN) else set()
+    except Exception:                                        # noqa: BLE001
+        return set(PLANNED_ENGINE_FEATURES)
+
+
 def engine_declares(flag: str, components=None) -> bool:
-    """Does the newest installed q4_lite engine declare the capability word `flag` in its engine-component.json ("features": a list of words or a {word: 1} object)?  False when no engine is installed or the manifest has none.  Never raises."""
+    """Does the newest installed q4_lite engine declare the capability word `flag` in its engine-component.json ("features": a list of words or a {word: 1} object)?  With NO q4_lite engine installed yet: what the engine this
+    Control installs declares (PLANNED_ENGINE_FEATURES), so a fresh install judges pictures, the draft layer and the route like the installed one will; the install flow reads the real manifest as soon as the engine is
+    in (setup.install_qwen4 installs it first).  False when the manifest has none.  Never raises."""
     try:
         from strata_control import shape_engine
         have = shape_engine.installed(SHAPE, components)
         if not have:
-            return False
+            return flag in planned_features(components)
         features = (getattr(have[-1], "raw", None) or {}).get("features")
         if isinstance(features, dict):
             return str(features.get(flag)) not in ("", "0", "None", "False", "false")
@@ -432,6 +464,15 @@ def app_too_old(feature: str, environ=None) -> str | None:
         if ec._version_key(given) >= ec._version_key(APP_FEATURE_MIN[feature]):
             return None
     return given
+
+
+def _q4lite_installed(components=None) -> bool:
+    """Is any q4_lite component installed?  (False also when that cannot be read: nothing to judge by.)"""
+    try:
+        from strata_control import shape_engine
+        return bool(shape_engine.installed(SHAPE, components))
+    except Exception:                                        # noqa: BLE001
+        return False
 
 
 def installed_engine_version(components=None) -> str | None:
@@ -1950,6 +1991,24 @@ def build_of_converted_file(path) -> str | None:
     return None
 
 
+def saved_route_env(cfg, args=None) -> dict | None:
+    """The route a SAVED run config is on, as the `env` argument of the route functions (uses_standalone_host, vision_ready, mtp_ready, loop_ready, ...; the process environment with STRATA_QWEN4_ON_MAIN set, because those functions read their other switches from the same dict): STRATA_QWEN4_ON_MAIN=1 for a config converted for the
+    main `strata` (--pack + <Tier>.gguf), {STRATA_QWEN4_ON_MAIN: "0"} for a .strata tier saved on `strata-q4-lite` (its exe is the standalone program, no --pack), None for everything else (a config of another build, an
+    unknown exe, and any process where STRATA_QWEN4_ON_MAIN is set: the switch speaks).  THE DEFAULT RULE (main_route_default) CHOOSES A ROUTE FOR A FRESH INSTALL OR AN UPDATE; IT IS NEVER APPLIED TO A START THAT
+    ALREADY HAS ITS ROUTE: a saved q4-lite config on a card where the rule would say main is still a q4-lite start (it reads pictures with `--vision <file>`, takes its own flags)."""
+    if not isinstance(cfg, dict):
+        return None
+    if is_main_converted_config(cfg, args):
+        return {**os.environ, QWEN4_ON_MAIN_ENV: "1"}
+    if qwen4_on_main_forced() is not None:
+        return None
+    arg_list = [str(a) for a in (args if args is not None else (cfg.get("args") or []))]
+    be = str(cfg.get("backend") or "cuda").strip().lower()
+    if be in MAIN_BACKENDS and "--pack" not in arg_list and build_of_config(cfg, arg_list) in BUILDS and program_of(cfg.get("exe")) == STRATA_PROGRAM:
+        return {**os.environ, QWEN4_ON_MAIN_ENV: "0"}
+    return None
+
+
 def is_main_converted_config(cfg, args=None) -> bool:
     """True when `cfg` is a saved run config for a `.strata` tier converted for the main `strata` engine on CUDA / HIP / SYCL
     (exe is `strata`, args contain `--pack` and `--native <Tier>.gguf` with main-route markers `--kv-grow` or `/main/` path)."""
@@ -2259,12 +2318,12 @@ def ram_reserve_flag_ready() -> bool:
     return bool(STRATA_BUILD_FLAG_READY.get("ram_reserve", False)) or engine_has("ram_reserve")
 
 
-def ram_reserve_args(build=None, backend=None, mib=None) -> list[str]:
+def ram_reserve_args(build=None, backend=None, mib=None, env: dict | None = None) -> list[str]:
     """`["--ram-reserve-mib", "N"]` for a start of strata-q4-lite when its engine takes the flag and N is known; [] for the qwen4exp `strata` (the UD GGUF builds, a Mac tier: no flag there), and before the
     flag is ready."""
     if not ram_reserve_flag_ready() or not mib or int(mib) <= 0:
         return []
-    flag = RAM_RESERVE_FLAG.get("strata") if uses_standalone_host(build, backend) and str(backend or "").lower() != "sycl" else RAM_RESERVE_FLAG.get("gguf")
+    flag = RAM_RESERVE_FLAG.get("strata") if uses_standalone_host(build, backend, env=env) and str(backend or "").lower() != "sycl" else RAM_RESERVE_FLAG.get("gguf")
     return [flag, str(int(mib))] if flag else []
 
 
