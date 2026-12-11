@@ -136,6 +136,20 @@ class IntelCardReachesTheRule(unittest.TestCase):
         F._ARC_VRAM.clear()
 
 
+class FreshMac(unittest.TestCase):
+    """A fresh Mac (no q4_lite component, with or without a kept feed): the Metal tier list does not wait for an engine, the tiers run on `strata` converted at install (PACKAGE_PROGRAMS["metal"] = strata)."""
+
+    def test_the_tiers_are_listed_and_compact_is_the_default_before_any_engine_is_installed(self):
+        for cached in (None, object(), SimpleNamespace(shape_engines=(), sequence=1)):
+            shape_engine_patch = mock.patch("strata_control.shape_engine.installed", return_value=[])
+            with shape_engine_patch, mock.patch("strata_control.feed_models.cached_feed", return_value=cached), mock.patch("strata_control.shape_engine.planned_package", return_value=None):
+                self.assertTrue(set(F.BUILDS) <= set(F.offered_builds("metal", ram_gb=128.0)), cached)
+                self.assertEqual(F.default_build_for("metal"), "Compact", cached)
+                self.assertEqual(F.program_for("Compact", "metal"), F.GGUF_PROGRAM)
+                self.assertTrue(F.package_has_program(F.GGUF_PROGRAM, "metal"))
+        # and the catalog row list of a fresh Mac (tools/test_qwen4_offered_builds pins it through model_table: Compact, Balanced, Ultra, then the UD builds)
+
+
 class SavedConfigPictures(unittest.TestCase):
     def test_a_saved_config_says_whether_it_reads_pictures(self):
         """The update and the Load-time prepare ask the route rule with the config's own picture setting (Intel: pictures off may go to the main route)."""
