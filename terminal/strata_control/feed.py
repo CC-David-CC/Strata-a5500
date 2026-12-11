@@ -294,7 +294,7 @@ class Feed:
     #: ``models_dropped`` (and the log); the rest of the feed, and the other models, work. Older Controls ignore the member.
     models: tuple[FeedModel, ...] = ()
     models_dropped: tuple[str, ...] = ()
-    #: the detached signature that went with ``raw`` (fetch fills it for a feed that has models: the cache of the model list keeps both)
+    #: the detached signature that went with ``raw`` (fetch fills it on every read: the cache of the feed keeps both)
     signature: bytes = b""
     #: the engines of model shapes (feed member ``shape_engines``, EnginePackage with ``shape``): a separate component for each shape, fetched when a model of that shape is
     #: chosen (strata_control/shape_engine.py). Kept out of ``engine`` so that `strata update` never picks one as THE engine. Older Controls ignore the member.
@@ -716,7 +716,7 @@ def fetch(source: str, trusted: dict[str, bytes], *, timeout: float = 30, say=No
         raise FeedError(f"the update feed could not be read: {exc}", 6) from None
     guards.setdefault("server_now", transfer.server_date())
     loaded = verify_and_parse(payload, signature, source=location, trusted=trusted, **guards)
-    return dataclasses.replace(loaded, signature=signature) if loaded.models else loaded
+    return dataclasses.replace(loaded, signature=signature)          # always: the kept copy of the feed (feed_models.remember) serves the model list AND the engine plan of a PC that has no engine yet
 
 
 # ---------------------------------------------------------------------------------------------- hardware and selection

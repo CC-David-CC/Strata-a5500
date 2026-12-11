@@ -136,6 +136,49 @@ class IntelCardReachesTheRule(unittest.TestCase):
         F._ARC_VRAM.clear()
 
 
+class FreshSandboxNoKeptFeed(unittest.TestCase):
+    """A fresh PC that never read a feed (no q4_lite engine, no kept feed): what the engine of THIS release declares per backend (PLANNED_FEATURES_BY_BACKEND). The rel0230 TUI case on a B70: `strata launch` listed no tier."""
+
+    def fresh(self, hardware):
+        stack = __import__("contextlib").ExitStack()
+        for p in (mock.patch("strata_control.shape_engine.installed", return_value=[]), mock.patch("strata_control.feed_models.cached_feed", return_value=None),
+                  mock.patch("strata_control.shape_engine.planned_package", return_value=None), mock.patch("strata_control.updater.detect_hardware", return_value=hardware),
+                  mock.patch.object(F, "sycl_tiers_platform", return_value=True)):
+            stack.enter_context(p)
+        return stack
+
+    def test_sycl_declares_both_words_and_the_b70_lists_the_tiers_without_any_feed(self):
+        b70 = {"platform": "windows-x86_64", "backend": "sycl", "runtime": "0.1.79", "intel_archs": ["bmg-g31"]}
+        with self.fresh(b70):
+            self.assertEqual(F.planned_features(None, "sycl"), {"strata_on_main", "strata_tiers"})
+            self.assertTrue(set(F.BUILDS) <= set(F.offered_builds("sycl")))
+            self.assertEqual(F.default_build_for("sycl"), "UD-Q4_K_XL")                                     # recommend, never force
+        unknown_card = {"platform": "windows-x86_64", "backend": "sycl", "runtime": "0.1.79", "intel_archs": []}
+        with self.fresh(unknown_card):
+            self.assertTrue(set(F.BUILDS) <= set(F.offered_builds("sycl")))                                  # the feed's own rule: a Windows card nobody can read is not refused
+
+    def test_an_older_arc_card_lists_none_even_without_a_feed(self):
+        for hw in ({"platform": "windows-x86_64", "backend": "sycl", "runtime": "0.1.79", "intel_archs": ["dg2"]},
+                   {"platform": "linux-x86_64", "backend": "sycl", "runtime": "0.1.79", "intel_archs": []}):         # Linux fails closed on a card it cannot read
+            with self.fresh(hw):
+                self.assertFalse(set(F.BUILDS) & set(F.offered_builds("sycl")), hw)
+                self.assertNotIn("strata_tiers", F.planned_features(None, "sycl"))
+
+    def test_cuda_and_hip_declare_the_route_word_and_the_default_rule_reads_it(self):
+        import os
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        cuda = {"platform": "windows-x86_64", "backend": "cuda", "runtime": "0.1.79"}
+        with self.fresh(cuda):
+            self.assertEqual(F.planned_features(None, "cuda"), {"strata_on_main"})
+            self.assertEqual(F.planned_features(None, "hip"), {"strata_on_main"})
+            self.assertTrue(F.uses_main_converter("Compact", "cuda", env={}, vram_gib=12.0, ram_gib=64.0))        # a fresh 12 GB NVIDIA PC: main
+            self.assertFalse(F.uses_main_converter("Compact", "cuda", env={}, vram_gib=32.0, ram_gib=64.0))
+            self.assertTrue(F.uses_main_converter("Compact", "sycl", env={}, vram_gib=12.0, ram_gib=64.0, pictures=False))          # Intel with pictures off: main
+            self.assertFalse(F.uses_main_converter("Compact", "sycl", env={}, vram_gib=12.0, ram_gib=64.0))                       # pictures on: q4-lite
+            self.assertEqual(F.engine_declares_for("strata_on_main", None, "cuda"), True)
+            self.assertEqual(F.engine_declares_for("strata_tiers", None, "cuda"), False)
+
+
 class FreshMac(unittest.TestCase):
     """A fresh Mac (no q4_lite component, with or without a kept feed): the Metal tier list does not wait for an engine, the tiers run on `strata` converted at install (PACKAGE_PROGRAMS["metal"] = strata)."""
 

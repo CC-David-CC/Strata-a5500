@@ -5,6 +5,7 @@ Intel .strata port has no --serve yet): a version gate would offer tiers that en
 from __future__ import annotations
 
 import sys
+import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,14 @@ TIERS = tuple(F.BUILDS)
 UD = tuple(g for g in F.GGUF_BUILDS if g not in F.GSQ_BUILDS)
 ALL_GGUFS = tuple(F.GGUF_BUILDS)
 FLAG = F.ENGINE_CAPABILITY_FLAGS["sycl_tiers"]
+
+
+def setUpModule():
+    """These tests model an INSTALLED engine (or a feed that offers no tier package): what a PC with no engine and no kept feed is about to install (qwen4_family.planned_features: the generation default) and the card
+    of the PC the tests run on (the route default) stay out; test_qwen4_fresh_install.py has those."""
+    for patch in (mock.patch.object(F, "planned_features", lambda components=None, backend=None: set()), mock.patch.dict(os.environ, {"STRATA_QWEN4_ON_MAIN": "0"})):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 def ggufs_for(version):

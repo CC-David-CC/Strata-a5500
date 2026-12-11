@@ -84,6 +84,39 @@ def remember(feed: feedmod.Feed, root: str | os.PathLike | None = None) -> None:
         _log.warning("the model list of the update feed could not be kept for offline use: %s", exc)
 
 
+KEEP_MAX_AGE_S = 7 * 24 * 3600                # a kept feed older than this is read again when the network allows (the engine plan of a PC that has no engine yet)
+
+
+def keep_feed(source: str | None = None, root=None, *, timeout: float = FETCH_TIMEOUT, force: bool = False) -> bool:
+    """Make sure this PC keeps a verified copy of the signed feed, the way the app's update check does (updater.open_feed): the Terminal (`strata launch`) and the interactive CLI list and install builds, and a PC that
+    has no Qwen4 engine yet judges the engine it is about to install from that copy (shape_engine.planned_package).  Reads the feed ONLY when none is kept or the kept one is older than KEEP_MAX_AGE_S (or `force`),
+    silently, within `timeout`, and never when the network is not allowed (netpolicy) or STRATA_FEED_MODELS=0.  `source`: the feed address (None: the one `strata update` would use).  True when a verified copy is kept
+    afterwards.  Never raises."""
+    try:
+        if os.environ.get(ENV_OFF, "").strip() == "0":
+            return False
+        path = cache_file(root)
+        if not force and cached_feed(root) is not None:
+            import time
+            try:
+                if time.time() - path.stat().st_mtime < KEEP_MAX_AGE_S:
+                    return True
+            except OSError:
+                pass
+        from strata_control import acquisition
+        if acquisition.is_forbidden():
+            return cached_feed(root) is not None
+        if source is None:
+            from strata_cli import update_cmd
+            from strata_control import engine_component
+            import argparse
+            source = update_cmd._feed_source(argparse.Namespace(feed=None), Path(root) if root else engine_component.components_dir())
+        load(source, fetch=True, root=root, timeout=timeout)
+        return cached_feed(root) is not None
+    except Exception:                                    # noqa: BLE001 - never part of a start
+        return False
+
+
 def cached_feed(root=None) -> feedmod.Feed | None:
     """The last verified feed this PC kept (updater.open_feed writes it on every read of the feed), its signature checked again; None when there is none or it does not verify.  Local reads only, never the network."""
     from strata_control import signing

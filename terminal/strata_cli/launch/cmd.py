@@ -1065,6 +1065,11 @@ def run_launch(a: argparse.Namespace) -> int:
                     backend_note = (f"The engine for {made} cards is used, now and next time. "
                                     "`strata launch --backend auto` goes back to the PC's own choice.")
         try:
+            from strata_control import feed_models
+            feed_models.keep_feed()                       # a PC with no Qwen4 engine yet lists the builds the feed's engine for it runs (the Intel tiers): read once, kept like the app's update check keeps it
+        except Exception:                                 # noqa: BLE001 - the list works without it
+            pass
+        try:
             catalog = Catalog()
         except CatalogUnavailable as e:
             catalog = None

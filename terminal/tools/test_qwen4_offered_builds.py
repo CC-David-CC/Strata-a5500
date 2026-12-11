@@ -6,6 +6,7 @@ strata-q4-lite (the PACKAGE_PROGRAMS table, which this test pins to the packagin
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 import tempfile
@@ -33,6 +34,14 @@ def hw(vendor, name, vram=16.0, ram=64.0, mac=False):
         out["mac"] = {"chip": name, "macos": "27.2", "unified_gb": ram}
         out["gpus"][0]["unified_gb"] = ram
     return out
+
+
+def setUpModule():
+    """These tests model an INSTALLED engine (or a feed that offers no tier package): what a PC with no engine and no kept feed is about to install (qwen4_family.planned_features: the generation default) and the card
+    of the PC the tests run on (the route default) stay out; test_qwen4_fresh_install.py has those."""
+    for patch in (mock.patch.object(F, "planned_features", lambda components=None, backend=None: set()), mock.patch.dict(os.environ, {"STRATA_QWEN4_ON_MAIN": "0"})):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 class OfferedBuilds(unittest.TestCase):

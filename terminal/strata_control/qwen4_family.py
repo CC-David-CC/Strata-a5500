@@ -140,7 +140,7 @@ def main_route_default(build=None, backend=None, *, vram_gib=None, ctx=None, mod
     if build not in BUILDS:
         return False
     be = str(backend or "cuda").strip().lower()
-    if be not in MAIN_DEFAULT_BACKENDS or not engine_declares(ENGINE_CAPABILITY_FLAGS["strata_on_main"], components):
+    if be not in MAIN_DEFAULT_BACKENDS or not engine_declares_for(ENGINE_CAPABILITY_FLAGS["strata_on_main"], components, be):
         return False
     if not MAIN_ROUTE_PICTURES.get(be, True) and (DEFAULT_VISION if pictures is None else bool(pictures)):
         return False                                          # Intel Arc: the main route has no picture reader, so a tier that reads pictures (the default: `pictures` None) stays on strata-q4-lite
@@ -207,7 +207,7 @@ def package_has_program(program: str, backend=None, components=None) -> bool:
     if program != GGUF_PROGRAM and engine_has_program(components, program) is True:       # an installed engine that holds it: offered whatever the table says (a SYCL strata-q4-lite shows its tiers by itself)
         if str(backend or "").lower() != "sycl" or (sycl_tiers_platform() and engine_declares(ENGINE_CAPABILITY_FLAGS["sycl_tiers"], components)):
             return True
-    if program != GGUF_PROGRAM and str(backend or "").lower() == "sycl" and sycl_tiers_platform() and installed_engine_version(components) is None and engine_declares(ENGINE_CAPABILITY_FLAGS["sycl_tiers"], components):
+    if program != GGUF_PROGRAM and str(backend or "").lower() == "sycl" and sycl_tiers_platform() and installed_engine_version(components) is None and ENGINE_CAPABILITY_FLAGS["sycl_tiers"] in planned_features(components, "sycl"):
         return True                                           # a PC with no Qwen4 engine yet: the SYCL package the feed offers it declares strata_tiers, so the tiers are listed and choosing one installs that engine
     return program in PACKAGE_PROGRAMS.get(str(backend or "cuda").lower(), (GGUF_PROGRAM,))        # an old engine without it keeps the tiers listed: the Models page says "needs a newer engine" and updates
 
@@ -445,11 +445,28 @@ ENGINE_CAPABILITY_FLAGS = {"sycl_tiers": "strata_tiers", "strata_on_main": "stra
 #: reads the real manifest).  package_engine.py writes `strata_on_main` into every q4_lite package of this generation (cuda / hip / sycl); `strata_tiers` is the SYCL port's own word (only a port that serves) and is NEVER assumed.
 #: Used only while no q4_lite engine is installed; an installed engine always speaks for itself.
 PLANNED_ENGINE_FEATURES = ("strata_on_main",)
+#: ... per backend, what THIS release's packages declare (package_engine.py writes strata_on_main into every q4_lite package of cuda / hip / sycl; the 0.1.79 SYCL port, the only SYCL package that serves the tiers, declares
+#: strata_tiers too).  Used when no feed is kept; strata_tiers is judged with the port's own card rule (feed.engine_fit_reasons: Windows B70 / B65 = bmg-g31 only) so an older Arc card still lists none.
+PLANNED_FEATURES_BY_BACKEND = {"cuda": ("strata_on_main",), "hip": ("strata_on_main",), "sycl": ("strata_on_main", "strata_tiers")}
 #: the first q4_lite engine version that declares strata_on_main (the Control that has the route default ships engines of this generation); an older feed entry that carries no `features` is judged by it
 PLANNED_MAIN_ENGINE_MIN = "0.1.79"
 
 
-def planned_features(components=None) -> set:
+def _port_fits_this_pc() -> bool:
+    """Would the 0.1.79 SYCL port (built for bmg-g31) be offered to this PC by the feed's own rule?  False when the card is known not to fit; True when it fits or cannot be told apart (no card list)."""
+    try:
+        from strata_control import feed as feedmod, updater
+        hw = updater.detect_hardware()
+        if hw.get("backend") != "sycl":
+            return True
+        pkg = feedmod.EnginePackage(version="0.1.79", platform=str(hw.get("platform") or ""), backend="sycl", variant="port", archs=("bmg-g31",), min_driver={}, min_runtime=None, build_id="generation",
+                                    url="", format="tar.gz", size=1, sha256="0" * 64, manifest_sha256="0" * 64, installed_bytes=1, shape="q4_lite")
+        return not feedmod.engine_fit_reasons(pkg, hw)
+    except Exception:                                        # noqa: BLE001 - not judged: fits
+        return True
+
+
+def planned_features(components=None, backend=None) -> set:
     """The capability words of the q4_lite engine this PC is about to install: the `features` of the entry the last verified feed (kept locally) offers for this PC; an entry that carries none (an older feed): the SYCL
     `port` variant is the serving port (strata_tiers + strata_on_main), another entry of PLANNED_MAIN_ENGINE_MIN or newer declares strata_on_main; an older entry declares nothing.  No kept feed: PLANNED_ENGINE_FEATURES (the
     engine of this Control's generation).  A kept feed with no engine for this PC: nothing (so an Intel card the feed has no tier package for lists none).  Never raises."""
@@ -458,7 +475,12 @@ def planned_features(components=None) -> set:
         pkg = shape_engine.planned_package(SHAPE, components)
         if pkg is None:
             from strata_control import feed_models
-            return set() if feed_models.cached_feed(components) is not None else set(PLANNED_ENGINE_FEATURES)
+            if feed_models.cached_feed(components) is not None:
+                return set()
+            words = set(PLANNED_FEATURES_BY_BACKEND.get(str(backend or "").lower(), PLANNED_ENGINE_FEATURES))
+            if "strata_tiers" in words and not _port_fits_this_pc():
+                words.discard("strata_tiers")
+            return words
         if pkg.features is not None:
             return set(pkg.features)
         if pkg.backend == "sycl" and str(pkg.variant or "").lower() == "port":
@@ -466,7 +488,18 @@ def planned_features(components=None) -> set:
         from strata_control import engine_component as ec
         return {"strata_on_main"} if ec._version_key(str(pkg.version)) >= ec._version_key(PLANNED_MAIN_ENGINE_MIN) else set()
     except Exception:                                        # noqa: BLE001
-        return set(PLANNED_ENGINE_FEATURES)
+        return set(PLANNED_FEATURES_BY_BACKEND.get(str(backend or "").lower(), PLANNED_ENGINE_FEATURES))
+
+
+def engine_declares_for(flag: str, components=None, backend=None) -> bool:
+    """engine_declares for a decision about ONE backend: the installed engine's manifest when there is one, else what the engine this PC is about to install declares on that backend (planned_features)."""
+    try:
+        from strata_control import shape_engine
+        if shape_engine.installed(SHAPE, components):
+            return engine_declares(flag, components)
+        return flag in planned_features(components, backend)
+    except Exception:                                        # noqa: BLE001
+        return False
 
 
 def engine_declares(flag: str, components=None) -> bool:
