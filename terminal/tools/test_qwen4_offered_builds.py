@@ -36,12 +36,21 @@ def hw(vendor, name, vram=16.0, ram=64.0, mac=False):
     return out
 
 
+_MODULE_PATCHES = ()
+
+
 def setUpModule():
     """These tests model an INSTALLED engine (or a feed that offers no tier package): what a PC with no engine and no kept feed is about to install (qwen4_family.planned_features: the generation default) and the card
     of the PC the tests run on (the route default) stay out; test_qwen4_fresh_install.py has those."""
-    for patch in (mock.patch.object(F, "planned_features", lambda components=None, backend=None: set()), mock.patch.dict(os.environ, {"STRATA_QWEN4_ON_MAIN": "0"})):
+    global _MODULE_PATCHES
+    _MODULE_PATCHES = (mock.patch.object(F, "planned_features", lambda components=None, backend=None: set()), mock.patch.dict(os.environ, {"STRATA_QWEN4_ON_MAIN": "0"}))
+    for patch in _MODULE_PATCHES:
         patch.start()
-        unittest.addModuleCleanup(patch.stop)
+
+
+def tearDownModule():
+    for patch in reversed(_MODULE_PATCHES):          # (pytest does not run unittest.addModuleCleanup: stop them here, or they leak into the next module)
+        patch.stop()
 
 
 class OfferedBuilds(unittest.TestCase):

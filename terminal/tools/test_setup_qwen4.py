@@ -31,11 +31,20 @@ from strata_control import qwen4_family, qwen4_fit  # noqa: E402
 ALL_READY = {k: True for k in qwen4_family.LOOP_READY}          # the table with every (source, backend) supported: the behaviour of Loop on
 STRATA_READY = {k: True for k in qwen4_family.STRATA_BUILD_FLAG_READY}          # the strata-q4-lite flag table with every flag ready
 
+_MODULE_PATCHES = ()
+
+
 def setUpModule():
     """The route default reads the card of the PC the tests run on (and, with no engine installed, the engine this Control installs): these tests are about the standalone host, so the switch says it; the route has its own tests."""
+    global _MODULE_PATCHES
     patch = mock.patch.dict(os.environ, {"STRATA_QWEN4_ON_MAIN": "0"})
+    _MODULE_PATCHES = (patch,)
     patch.start()
-    unittest.addModuleCleanup(patch.stop)
+
+
+def tearDownModule():
+    for patch in reversed(_MODULE_PATCHES):          # (pytest does not run unittest.addModuleCleanup: stop them here, or they leak into the next module)
+        patch.stop()
 
 
 BLOB = b"STRATA\x00\x01" + b"q4" * 40
