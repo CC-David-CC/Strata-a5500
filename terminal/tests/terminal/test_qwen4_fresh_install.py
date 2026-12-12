@@ -207,6 +207,62 @@ class HostModelOptionsOnAFreshIntelPc(unittest.TestCase):
         self.assertFalse(set(F.BUILDS) & set(models), models)
 
 
+class IntelPicturesOnAFreshPc(unittest.TestCase):
+    """rel0230 pass, fresh Intel B70 TUI: the Pictures screen said "Yes, read pictures: not available for this model yet", the saved config was pictures off, no Vision.strata. The Qwen4 size row's `vision` was asked of the
+    CUDA default (backend None) on a PC with no engine installed. An Intel PC's rows are judged on the SYCL engine: strata-q4-lite reads pictures itself (`--vision <file>`), so a tier on q4-lite offers them, on."""
+
+    HW = {"platform": "windows-x86_64", "backend": "sycl", "runtime": "0.1.79", "intel_archs": ["bmg-g31"]}
+
+    def hardware(self, vram):
+        return {"ram_gb": 64.0, "disk_free_gb": 5000.0, "os": "Windows", "cpu": {"avx2": True, "name": "x"},
+                "gpus": [{"index": 0, "name": "Intel Arc Pro B70", "vendor": "intel", "vram_gb": vram, "usable": True, "arch": "bmg-g31"}]}
+
+    def fresh(self):
+        stack = __import__("contextlib").ExitStack()
+        for p in (mock.patch("strata_control.shape_engine.installed", return_value=[]), mock.patch("strata_control.feed_models.cached_feed", return_value=None),
+                  mock.patch("strata_control.shape_engine.planned_package", return_value=None), mock.patch("strata_control.updater.detect_hardware", return_value=self.HW),
+                  mock.patch.object(F, "sycl_tiers_platform", return_value=True)):
+            stack.enter_context(p)
+        import os
+        stack.enter_context(mock.patch.dict(os.environ, {}))
+        os.environ.pop(F.QWEN4_ON_MAIN_ENV, None)
+        return stack
+
+    def test_the_host_and_the_terminal_rows_offer_pictures_on_a_12_16_and_32_gb_arc_card(self):
+        import tempfile
+        sys.path.insert(0, str(TERMINAL / "tools"))
+        import strata_mcp as M
+        for vram in (12.0, 16.0, 32.0):
+            h = self.hardware(vram)
+            with self.fresh(), tempfile.TemporaryDirectory() as d:
+                s = M.Strata(Path(d), TERMINAL)
+                with mock.patch.object(s, "hardware", return_value=h), mock.patch.object(s, "disk_free", return_value=500.0):
+                    rows = {size["model"]: size for f in s.model_table(h) if f["family"] == F.FAMILY for size in f["sizes"]}
+                for build in F.BUILDS:
+                    self.assertTrue(rows[build]["images"], (vram, build))                          # the host's Read pictures box and the Terminal's Pictures screen read this
+
+    def test_the_pictures_choice_does_not_flip_the_route_and_q4_lite_gets_the_picture_file(self):
+        """Pictures on (the default) on Intel: the route is q4-lite for every card, the engine's pictures are ready, and the install writes `--vision <Vision.strata>` (vision_ready for the tier on sycl is true)."""
+        for vram in (12.0, 16.0, 32.0):
+            with self.fresh():
+                self.assertFalse(F.uses_main_converter("Compact", "sycl", env={}, vram_gib=vram, ram_gib=64.0), vram)
+                self.assertFalse(F.uses_main_converter("Compact", "sycl", env={}, vram_gib=vram, ram_gib=64.0, pictures=True), vram)
+                self.assertTrue(F.vision_ready("Compact", "sycl"), vram)
+                self.assertTrue(F.vision_ready("Compact", "sycl", env={}), vram)
+
+    def test_the_terminal_catalog_row_says_images(self):
+        sys.path.insert(0, str(TERMINAL / "tests" / "terminal"))
+        import tempfile
+        from strata_cli.launch.catalog import Catalog
+        with self.fresh(), tempfile.TemporaryDirectory() as d:
+            h = self.hardware(16.0)
+            cat = Catalog(root=Path(d), hardware=h)
+            rows = {r.model: r for r in cat.rows(h) if getattr(r, "family", None) == F.FAMILY}
+            self.assertTrue(rows, "the Qwen4 rows are listed")
+            for build in F.BUILDS:
+                self.assertTrue(rows[build].images, build)
+
+
 class FreshMac(unittest.TestCase):
     """A fresh Mac (no q4_lite component, with or without a kept feed): the Metal tier list does not wait for an engine, the tiers run on `strata` converted at install (PACKAGE_PROGRAMS["metal"] = strata)."""
 
